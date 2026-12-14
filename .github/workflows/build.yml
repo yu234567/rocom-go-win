@@ -32,6 +32,21 @@ jobs:
       - name: Build Linux amd64
         run: CGO_ENABLED=1 GOARCH=amd64 go build -ldflags="-s -w" -o rocom-go-linux-amd64 ./cmd/rocom-go
       
+      - name: Build Windows amd64 (Npcap)
+        # gopacket 的 pcap 绑定走 cgo, Windows 版需要 Npcap SDK 的头/库 +
+        # mingw-w64 交叉编译器(见 docs/windows.md)。前端产物已随仓库提交,
+        # 无需在此 npm build。
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 unzip
+          mkdir -p "$RUNNER_TEMP/npcap-sdk"
+          curl -sSL https://npcap.com/dist/npcap-sdk-1.13.zip -o "$RUNNER_TEMP/npcap-sdk.zip"
+          unzip -q "$RUNNER_TEMP/npcap-sdk.zip" -d "$RUNNER_TEMP/npcap-sdk"
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
+            CC=x86_64-w64-mingw32-gcc \
+            CGO_CFLAGS="-I$RUNNER_TEMP/npcap-sdk/Include" \
+            CGO_LDFLAGS="-L$RUNNER_TEMP/npcap-sdk/Lib/x64 -lwpcap" \
+            go build -ldflags="-s -w" -o rocom-go-windows-amd64.exe ./cmd/rocom-go
+      
       - name: Install ARM64 cross-compiler
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
       
@@ -57,5 +72,6 @@ jobs:
           files: |
             rocom-go-linux-amd64
             rocom-go-linux-arm64
+            rocom-go-windows-amd64.exe
           name: Releases ${{ github.ref_name }}
           generate_release_notes: true
