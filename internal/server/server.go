@@ -337,7 +337,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		//   assets/  vite 构建产物,文件名带内容 hash,内容不变则文件名不变 → 可安全长缓存 immutable;
 		//   fonts/   public 原样复制的字体文件,**无 hash**,给短缓存(13KB,每天重验一次成本极低,
 		//            又能防止「改了字体文件但浏览器一直用旧的」);
-		//   其余      index.html / logo.svg / route-map 数据等,无 hash 且可能随发布更新 → no-cache。
+		//   其余      index.html / icon-*.png / manifest.webmanifest / route-map 数据等,无 hash 且可能随发布更新 → no-cache。
 		switch {
 		case strings.HasPrefix(path, "assets/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

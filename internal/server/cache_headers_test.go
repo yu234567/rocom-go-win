@@ -40,7 +40,7 @@ func TestStaticCacheHeaders(t *testing.T) {
 	}{
 		{"/", "no-cache"},
 		{"/pets", "no-cache"}, // SPA fallback(前端路由,正常)
-		{"/logo.svg", "no-cache"},
+		{"/icon-32.png", "no-cache"},
 		{"/assets/" + assets[0].Name(), "public, max-age=31536000, immutable"},
 		{"/fonts/" + fonts[0].Name(), "public, max-age=86400"},
 		{"/route-map/data/" + routeMap[0].Name(), "no-cache"}, // public 数据,无 hash

@@ -108,7 +108,7 @@ export default function App() {
               <button type="button" className={'brand' + (privacyOn ? ' privacy-on' : '')}
                 onClick={onBrandClick} onMouseEnter={onBrandHover}
                 title={privacyOn ? '点击解除遮罩' : '点击开启遮罩'}>
-                <img className="brand-logo" src="/logo.svg" alt="" draggable={false} />
+                <img className="brand-logo" src="/icon-512.png" alt="" draggable={false} />
                 {/* 铭牌式站名:「-go」切强调色、名字下面一道淡出的尾迹。
                     字体换掉是本轮的重点 —— 原先走 --font-display(=思源黑体,中文标题用),
                     拿它排拉丁小写笔画均匀、字面没有收放,8 个字符平得像打印体,这才是
