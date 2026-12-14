@@ -135,10 +135,28 @@
 
 ## 快速开始
 
+### Windows：下载即用
+
+1. 从 [Releases](https://github.com/yu234567/rocom-go-win/releases/latest) 下载
+   **`rocom-go-windows-amd64.exe`**；
+2. **先装抓包驱动 [Npcap](https://npcap.com/#download)**（Wireshark 同款）：
+   安装时勾选 **Install Npcap in WinPcap API-compatible Mode**。
+   - 已装过 Wireshark 且带了 Npcap 的可跳过；
+   - 没装 Npcap 时 `-iface` 会报 `枚举网卡失败(是否已安装 Npcap?)`；
+3. **以管理员身份**运行（Npcap 抓包需要管理员权限）：
+
+   ```powershell
+   .\rocom-go-windows-amd64.exe -iface auto
+   ```
+
+4. 打开 <http://localhost:4939>，**先启动本工具，再登录游戏并打开一次宠物仓库**。
+
+详见 [docs/windows.md](docs/windows.md)（构建方式、与 Linux 版的差异）。
+
+### Linux：从源码构建
+
 需要 root（afpacket 原始套接字）。完整的环境准备、cgo 注意事项、systemd 与 Docker 部署
 见 [docs/deploy.md](docs/deploy.md)。
-
-> **Windows 本机抓包（Npcap）**：构建与运行见 [docs/windows.md](docs/windows.md)。
 
 ```bash
 go build -o rocom-go ./cmd/rocom-go     # 前端产物已随仓库提交，可直接编译

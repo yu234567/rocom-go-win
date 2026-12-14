@@ -4,10 +4,23 @@
 用 **Npcap**（Wireshark 的驱动）实时抓本机网卡流量，再交给跨平台的 `Engine.process`。
 其余（协议解析、密钥协商、Web 面板、SQLite、离线回放）全部复用，行为与 Linux 版一致。
 
+## 快速开始（下载即用）
+
+从 [Releases](https://github.com/yu234567/rocom-go-win/releases/latest) 下载
+`rocom-go-windows-amd64.exe`，然后：
+
+1. 安装 [Npcap 下载页](https://npcap.com/#download)（直链 <https://npcap.com/dist/npcap-1.79.exe>），
+   安装时勾选 **Install Npcap in WinPcap API-compatible Mode**；
+2. 以管理员身份运行 `.\rocom-go-windows-amd64.exe -iface auto`；
+3. 打开 <http://localhost:4939>。
+
+> exe 约 107MB 是正常的：宠物图标（webp，约 115MB 原始素材）编译期 embed 进二进制，
+> 单文件即可离线启动，不依赖外部资源目录。
+
 ## 前置
 
-1. **安装 Npcap**（<https://npcap.com/>），安装时勾选
-   **Install Npcap in WinPcap API-compatible Mode**。
+1. **安装 Npcap**（[下载页](https://npcap.com/#download) / [直链](https://npcap.com/dist/npcap-1.79.exe)），
+   安装时勾选 **Install Npcap in WinPcap API-compatible Mode**。
    没有它 `-iface` 会报 `枚举网卡失败(是否已安装 Npcap?)`。
 2. **管理员权限**：Npcap 抓包需要，程序本身不自动提权，请用管理员终端或右键"以管理员身份运行"。
 
