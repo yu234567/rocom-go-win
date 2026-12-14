@@ -41,6 +41,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/npcap-sdk"
           curl -sSL https://npcap.com/dist/npcap-sdk-1.13.zip -o "$RUNNER_TEMP/npcap-sdk.zip"
           unzip -q "$RUNNER_TEMP/npcap-sdk.zip" -d "$RUNNER_TEMP/npcap-sdk"
+          # 编译资源(应用图标 + 版本信息)为 .syso, go build 会自动把它链进 exe
+          (cd cmd/rocom-go && x86_64-w64-mingw32-windres rocom-go.rc -O coff -o rsrc_windows_amd64.syso)
           GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
             CC=x86_64-w64-mingw32-gcc \
             CGO_CFLAGS="-I$RUNNER_TEMP/npcap-sdk/Include" \

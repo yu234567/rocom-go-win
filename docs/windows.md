@@ -11,11 +11,13 @@
 
 1. 安装 [Npcap 下载页](https://npcap.com/#download)（直链 <https://npcap.com/dist/npcap-1.79.exe>），
    安装时勾选 **Install Npcap in WinPcap API-compatible Mode**；
-2. 以管理员身份运行 `.\rocom-go-windows-amd64.exe -iface auto`；
+2. **双击 `rocom-go-windows-amd64.exe`** 即可（不传参数时默认按 `-iface auto` 实时抓包，
+   自动选物理网卡；也可以显式传 `-iface <网卡>` 或 `-pcap <文件>` 回放）；
 3. 打开 <http://localhost:4939>。
 
 > exe 约 107MB 是正常的：宠物图标（webp，约 115MB 原始素材）编译期 embed 进二进制，
 > 单文件即可离线启动，不依赖外部资源目录。
+> exe 带应用图标与版本信息（`cmd/rocom-go/rocom-go.rc`，构建时由 windres 编成 `.syso`）。
 
 ## 前置
 

@@ -146,8 +146,11 @@
 3. **以管理员身份**运行（Npcap 抓包需要管理员权限）：
 
    ```powershell
-   .\rocom-go-windows-amd64.exe -iface auto
+   .\rocom-go-windows-amd64.exe
    ```
+
+   **也可以直接双击 exe**：不传参数时默认按 `-iface auto` 实时抓包（自动选物理网卡）。
+   exe 带应用图标与版本信息。
 
 4. 打开 <http://localhost:4939>，**先启动本工具，再登录游戏并打开一次宠物仓库**。
 

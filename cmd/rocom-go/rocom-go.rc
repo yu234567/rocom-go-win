@@ -1,0 +1,32 @@
+#include <winver.h>
+
+// 应用图标（资源 ID 1 是 Windows 用的主图标）
+1 ICON "favicon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 4,5,8,0
+ PRODUCTVERSION 4,5,8,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "rocom-go-win"
+            VALUE "FileDescription", "rocom-go - Roco Kingdom World data analyzer"
+            VALUE "FileVersion", "4.5.8.0"
+            VALUE "InternalName", "rocom-go"
+            VALUE "OriginalFilename", "rocom-go.exe"
+            VALUE "ProductName", "rocom-go"
+            VALUE "ProductVersion", "4.5.8.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

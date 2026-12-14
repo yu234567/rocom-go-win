@@ -197,7 +197,21 @@ func main() {
 			log.Fatalf("抓包失败(需 root): %v", err)
 		}
 	default:
-		log.Println("用法: -pcap <文件> 或 -iface <网卡|auto>(不确定网卡名就填 auto,会自动选默认路由那张)")
+		// 没给参数时按「实时抓包 + 自动选网卡」走:双击 exe 也能直接用,
+		// 不必记得手敲 -iface auto。想要别的网卡或离线回放仍可显式传 -iface/-pcap。
+		log.Println("未传 -pcap / -iface,默认按 -iface auto 实时抓包")
+		*iface = "auto"
+		info, err := capture.ResolveIface(*iface)
+		if err != nil {
+			log.Fatalf("抓包失败: %v", err)
+		}
+		if info.Warn != "" {
+			log.Printf("警告: %s", info.Warn)
+		}
+		printBanner(*port, *addr, *dbPath, *hy2Addr, *skipSelf, *useTLS, info)
+		if err := eng.RunLive(info.Name, *skipSelf); err != nil {
+			log.Fatalf("抓包失败: %v", err)
+		}
 	}
 }
 

@@ -43,19 +43,46 @@ func ResolveIface(name string) (IfaceInfo, error) {
 		return IfaceInfo{}, fmt.Errorf("网卡 %q 不存在。%s", name, ifaceCandidatesWin(devs))
 	}
 
-	// auto: 选第一张有非回环 IPv4 的网卡
-	for _, d := range devs {
-		ips := devIPs(d)
-		for _, ip := range ips {
+	// auto: 选第一张有非回环 IPv4 的**物理**网卡。
+	// 先排除虚拟网卡(描述/名字带 Hyper-V、WSL、vEthernet、Virtual 等 —— WSL 的
+	// vEthernet 也有非回环 IPv4,排在物理网卡前面时会把 auto 带偏,结果抓不到游戏流量)。
+	// 若全是虚拟网卡(例如容器/特殊环境),退回原来的"第一张有 IPv4 的"。
+	has4 := func(d pcap.Interface) bool {
+		for _, ip := range devIPs(d) {
 			if ip.Is4() && !ip.IsLoopback() {
-				return IfaceInfo{Name: d.Name, IPs: ips, Auto: true}, nil
+				return true
 			}
+		}
+		return false
+	}
+	for _, d := range devs {
+		if isVirtualIface(d.Name, d.Description) {
+			continue
+		}
+		if has4(d) {
+			return IfaceInfo{Name: d.Name, IPs: devIPs(d), Auto: true}, nil
+		}
+	}
+	for _, d := range devs {
+		if has4(d) {
+			return IfaceInfo{Name: d.Name, IPs: devIPs(d), Auto: true}, nil
 		}
 	}
 	// 兜底:第一张网卡
 	d := devs[0]
 	return IfaceInfo{Name: d.Name, IPs: devIPs(d), Auto: true,
 		Warn: "未找到带 IPv4 的网卡,已选第一张"}, nil
+}
+
+// isVirtualIface 判断网卡是否为虚拟网卡(按名字/描述关键词)。
+func isVirtualIface(name, desc string) bool {
+	s := strings.ToLower(name + " " + desc)
+	for _, kw := range []string{"hyper-v", "vethernet", "wsl", "virtual", "loopback", "wan miniport", "npcap loopback"} {
+		if strings.Contains(s, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func devIPs(d pcap.Interface) []netip.Addr {
