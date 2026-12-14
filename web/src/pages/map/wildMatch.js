@@ -58,6 +58,19 @@ export function wildShown(p, on, rangeRules, dual) {
   )
 }
 
+// isPrecious 判定一只宠是否是「值得追踪」的稀有:异色/炫彩,或命中 +100/-100 满分嗓音。
+// 这些宠离开视野后仍要能被找回 —— 满声/负满声是满值个体(繁育价值高),异色炫彩更稀有,
+// 玩家散场后常常想再回去找它,故灰点过滤(hideStale)对它们网开一面(见 useWildPets 的 keep)。
+//
+// 声音用原始 voice 值精确判 ±100(与搜索框 +100/-100、后端 wildVoiceHigh/Low=±96 的
+// 奖牌区间不同:这里是「满声」这个极值,不是区间规则)。
+export function isPrecious(p) {
+  if (!p) return false
+  const ks = p.kinds || []
+  if (ks.includes('shiny') || ks.includes('colorful')) return true
+  return p.voice === 100 || p.voice === -100
+}
+
 // isDualMedal 判定一只宠是否「双牌」:命中的启用规则 ≥2 条。与 wildShown 双牌开启时
 // 的判定同口径,供「仅双牌时提醒」用 —— 不会图上不画双牌环却还提醒。
 export const isDualMedal = (p, rangeRules) => ruleHits(p, rangeRules).length >= 2

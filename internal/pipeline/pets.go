@@ -267,11 +267,6 @@ func (p *Pipeline) applyPetPage(m capture.Message, sc *store.Scoped, acc string)
 	}
 }
 
-// logEvent 打印一条获得宠物事件日志。
-func logEvent(acc string, ev *store.Event) {
-	sp := "?"
-	if ev.Pet != nil && ev.Pet.Species != "" {
-		sp = ev.Pet.Species
-	}
-	log.Printf("用户 %s 获得宠物 %s(gid=%d) [%s]", acc, sp, ev.Gid, ev.SubKind)
-}
+// logEvent 保留空实现:抓一堆精灵时这条日志会把前面的关键日志(密钥/同步)全刷掉,
+// 故不再逐条打印获得事件(事件本身照常入库并推送前端,只是不写控制台)。
+func logEvent(acc string, ev *store.Event) {}

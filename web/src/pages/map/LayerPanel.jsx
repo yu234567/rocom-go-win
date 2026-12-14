@@ -117,6 +117,15 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
             <span className="map-layer-name">不画已离开视野的</span>
             <span className="muted">{wilds.staleTotal}</span>
           </div>
+          {/* 「离开视野的稀有也留着」:异色/炫彩与 ±100 满声的宠离开视野后常要回去找,
+              开了上面的「不画灰点」也不该把它们一起抹掉(见 useWildPets 的 keep)。默认开。 */}
+          <div className="map-medal-row"
+            title="异色/炫彩、+100/-100 满声的宠离开视野后仍留在图上,方便回头去找">
+            <button className={'map-collect-btn' + (wilds.keepPrecious ? ' on' : '')}
+              onClick={wilds.toggleKeepPrecious}
+              aria-label="离开视野的稀有也显示" aria-pressed={wilds.keepPrecious}><IconCheck size={13} /></button>
+            <span className="map-layer-name">离开视野的稀有也显示</span>
+          </div>
           {/* 体重/声音:区间规则,**与事件页共用同一套**(见 utils/rules.js)。
               规则编辑器就是 RangeRules 组件,两个页面长得一样、改哪边都一样。
               整体收在折叠按钮下:侧栏地方有限,而这几条多数时候配好就不动了。 */}

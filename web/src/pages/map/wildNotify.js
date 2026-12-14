@@ -20,9 +20,9 @@ export const NOTIFY_DUAL_ONLY_KEY = 'map.wildNotifyDualOnly.v1'
 //
 // rangeRules 传进来是为了让标签里带上区间规则的名字:一只宠可能是因为「体重 40~60」
 // 这种自定义区间被圈出来的,光看 kinds 标签(后端只有固定四种)说不清它为什么稀有。
-export function fireWildNotify(p, rangeRules = []) {
+export function fireWildNotify(p, rangeRules = [], gone = '') {
   const tags = wildTags(p, rangeRules)
-  const title = `${p.n || '野生宠物'}${tags.length ? ' · ' + tags.join(' ') : ''}`
+  const title = `${p.n || '野生宠物'}${tags.length ? ' · ' + tags.join(' ') : ''}${gone ? ' · 已离开视野' : ''}`
   const parts = []
   if (p.lv) parts.push('Lv.' + p.lv)
   // 百分位最多 4 位、去尾零(pctText):显示与判定必须同精度(见 utils/rules.js 的 round4),

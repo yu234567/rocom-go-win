@@ -6,7 +6,7 @@ import { matchRangeRule } from '../../utils/rules'
 import {
   WILD_LAYERS, SWITCH_KEYS, DEFAULT_SWITCHES, LS_KEY, LEGACY_LS_KEY, migrateLegacyMedals,
 } from './wildConfig'
-import { wildShown, isDualMedal, wildRing } from './wildMatch'
+import { wildShown, isDualMedal, wildRing, isPrecious } from './wildMatch'
 import { fireWildNotify, NOTIFY_KEY, NOTIFY_DUAL_ONLY_KEY } from './wildNotify'
 
 // —— 野生宠物图层(异色/炫彩 · 污染 · 体重/声音区间规则)——
@@ -25,7 +25,7 @@ import { fireWildNotify, NOTIFY_KEY, NOTIFY_DUAL_ONLY_KEY } from './wildNotify'
 // 体重/声音的阈值与开关已移出,改为共享的区间规则(见 utils/rules.js)。
 // 旧 v6 的 medals / medalOn / dual.medals 读出来后在下面的迁移 effect 里搬到规则上。
 const loadState = () => {
-  const base = { on: new Set(DEFAULT_SWITCHES), open: false, dual: false, hideStale: false, legacy: null }
+  const base = { on: new Set(DEFAULT_SWITCHES), open: false, dual: false, hideStale: false, keepPrecious: true, legacy: null }
   try {
     const v = JSON.parse(localStorage.getItem(LS_KEY))
     // 旧键:读出来做迁移,同时把开关/展开/双牌/隐藏灰点这几个仍有效的字段带过来
@@ -37,6 +37,7 @@ const loadState = () => {
           open: !!old.open,
           dual: !!(old.dual && old.dual.on),
           hideStale: !!old.hideStale,
+          keepPrecious: true,
           legacy: old, // 交给迁移 effect 处理(阈值/开关搬到区间规则上)
         }
       }
@@ -48,6 +49,8 @@ const loadState = () => {
       open: !!v.open,
       dual: !!v.dual,
       hideStale: !!v.hideStale,
+      // 老配置没有这个键 → 默认开(离开视野的稀有也显示,正是用户要的行为)。
+      keepPrecious: v.keepPrecious !== false,
       legacy: null,
     }
   } catch { return base }
@@ -55,7 +58,7 @@ const loadState = () => {
 const persist = (st) => {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
-      on: [...st.on], open: st.open, dual: st.dual, hideStale: st.hideStale,
+      on: [...st.on], open: st.open, dual: st.dual, hideStale: st.hideStale, keepPrecious: st.keepPrecious,
     }))
   } catch { /* 隐私模式下 localStorage 不可写,忽略即可 */ }
 }
@@ -78,6 +81,7 @@ export function useWildPets(account) {
   const [open, setOpen] = useState(st.open)
   const [dual, setDual] = useState(st.dual)
   const [hideStale, setHideStale] = useState(st.hideStale)
+  const [keepPrecious, setKeepPrecious] = useState(st.keepPrecious)
 
   // —— 迁移:把旧版「奖牌四件套」的阈值与开关搬到共享区间规则上 ——
   //
@@ -126,6 +130,10 @@ export function useWildPets(account) {
   // 出现补弹一遍,只有之后新出现的才提醒。notify 关闭时不做对比,但照常同步「已见」集合,
   // 同理防补弹。首轮(挂载后第一批数据)只建基线不通知,否则刚进页面就把当前在场的全弹一遍。
   const seenIdsRef = useRef(new Set())
+  // 稀有宠「刚离开视野」提醒:记录哪些宠上一批在视野内(非灰点)、以及哪些已提醒过离开,
+  // 避免它一直是灰点时反复弹。只在 isPrecious(异色/炫彩/±100满声)上用,普通宠不打扰。
+  const inViewRef = useRef(new Set())
+  const goneNotifiedRef = useRef(new Set())
   const initedRef = useRef(false)
   useEffect(() => {
     // 空列表不参与「已见」结转:传送清屏、或这会儿确实一只都没有时,不能把已见集合清光 ——
@@ -133,15 +141,29 @@ export function useWildPets(account) {
     if (!pets.length) return
     const ids = new Set(pets.map((p) => p.id))
     for (const id of [...seenIdsRef.current]) if (!ids.has(id)) seenIdsRef.current.delete(id)
+    for (const id of [...inViewRef.current]) if (!ids.has(id)) inViewRef.current.delete(id)
+    for (const id of [...goneNotifiedRef.current]) if (!ids.has(id)) goneNotifiedRef.current.delete(id)
     if (!notify || !initedRef.current) {
       for (const p of pets) seenIdsRef.current.add(p.id)
+      for (const p of pets) if (!p.stale) inViewRef.current.add(p.id)
       initedRef.current = true
       return
+    }
+    // 稀有宠刚离开视野(上一批在视野内、这批变灰点):提醒一次,告诉玩家它最后在哪,
+    // 方便回头去找(需求:离开视野也显示 + 提醒)。
+    for (const p of pets) {
+      if (p.stale && inViewRef.current.has(p.id) && isPrecious(p) && !goneNotifiedRef.current.has(p.id)) {
+        goneNotifiedRef.current.add(p.id)
+        fireWildNotify(p, rangeRules, '离开视野')
+      }
+      if (!p.stale) inViewRef.current.add(p.id)
+      else inViewRef.current.delete(p.id)
     }
     for (const p of pets) if (p.stale) seenIdsRef.current.delete(p.id)
     for (const p of pets) {
       if (p.stale || seenIdsRef.current.has(p.id)) continue
       seenIdsRef.current.add(p.id)
+      goneNotifiedRef.current.delete(p.id) // 重新出现,允许下次再提醒离开
       // 异色/炫彩是全场最高优先级:无论是否开关双牌模式(甚至图层开关关掉),
       // 只要有提醒开关就一定响——它太稀有,不能被任何子筛选拦住。
       const ks = p.kinds || []
@@ -177,8 +199,8 @@ export function useWildPets(account) {
   // 写盘本身幂等,但同类的「申请通知权限」不是(见下方 toggleNotify 的说明),
   // 故统一收口到此,避免将来再踩同一个坑。
   useEffect(() => {
-    persist({ on, open, dual, hideStale })
-  }, [on, open, dual, hideStale])
+    persist({ on, open, dual, hideStale, keepPrecious })
+  }, [on, open, dual, hideStale, keepPrecious])
 
   const toggle = (k) => {
     setOn((prev) => {
@@ -190,6 +212,7 @@ export function useWildPets(account) {
 
   const toggleDual = () => setDual((prev) => !prev)
   const toggleHideStale = () => setHideStale((prev) => !prev)
+  const toggleKeepPrecious = () => setKeepPrecious((prev) => !prev)
 
   // 双牌开关变化时联动「仅双牌时提醒」:开 → 自动勾选(一步到位「只看双牌 + 只提醒双牌」);
   // 关时不自动取消(保留用户选择;关后 isDualMedal 仍按 ≥2 条判,仍能工作)。
@@ -211,7 +234,9 @@ export function useWildPets(account) {
     // 隐藏灰点:已离开视野的「最后所见」在图上一样占一个标记,而它们回答不了
     // 「此刻有什么」—— 只是「这一带见过什么」的备忘。TTL 4 小时(见后端 wildStaleTTL),
     // 跑久了灰点能比视野内的还多,是标记数量的大头,故给一道独立的闸。
-    const keep = (p) => !(hideStale && p.stale)
+    // 例外:keepPrecious(默认开)时,异色/炫彩与 ±100 满声的**稀有灰点仍保留** —— 这类宠
+    // 离开视野后玩家常要回去找,把它们也隐藏了就失去「最后所见」的意义。
+    const keep = (p) => !(hideStale && p.stale) || (keepPrecious && isPrecious(p))
     const rare = pets
       .filter((p) => keep(p) && wildShown(p, on, rangeRules, dual))
       .map((p) => ({ ...p, style: wildRing(p, on, rangeRules) }))
@@ -221,7 +246,7 @@ export function useWildPets(account) {
       : []
     // 稀有在后(数组末尾),DOM 顺序靠后 → 默认压在普通宠之上(z-index 相同时后者居上)。
     return [...all, ...rare]
-  }, [pets, allPets, on, rangeRules, dual, hideStale])
+  }, [pets, allPets, on, rangeRules, dual, hideStale, keepPrecious])
 
   // 计数与地图上画出的标记一一对应:灰点(已离开视野的最后所见)也画在图上,
   // 故也计入——否则侧栏显示 0 而图上还挂着几个,只会让人以为标记出错了。
@@ -259,6 +284,7 @@ export function useWildPets(account) {
     rangeRules, setRangeRules,
     dual, toggleDual,
     hideStale, toggleHideStale,
+    keepPrecious, toggleKeepPrecious,
     notify, toggleNotify, notifyDualOnly, toggleNotifyDualOnly,
   }
 }
