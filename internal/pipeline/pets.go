@@ -155,7 +155,10 @@ func (p *Pipeline) applyLayouts(m capture.Message, sc *store.Scoped, acc string)
 
 // applyNewPet 从捕捉/孵蛋类回包提取新宠物入库,并产生获得事件。
 func (p *Pipeline) applyNewPet(m capture.Message, sc *store.Scoped, acc string) {
-	pd := pet.FindNewPet(m.AppBody)
+	// name 空的新宠(confId 在名称表里能查到即认);严格判据挡掉奖励包里的垃圾候选。
+	pd := pet.FindNewPetVerified(m.AppBody, func(confID uint32) bool {
+		return p.db.Species(confID) != ""
+	})
 	if pd == nil {
 		return
 	}

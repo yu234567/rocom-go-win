@@ -115,7 +115,7 @@ export default function PetCard({ p, selected, itemProps }) {
             /* 名字走 eggGroupLabel:官方组名「未发现」在界面上读作「无蛋组」(见 constants.js)。
                hover 的 desc 仍是官方原话,故「无蛋组(未发现)」正好把两个口径都摊开。 */
             <span className="pt-meta-i muted" title={'蛋组：' + p.eggGroups.map((g) => (g.desc ? `${eggGroupLabel(g.name)}(${g.desc})` : eggGroupLabel(g.name))).join(' / ')}>
-              蛋组 {p.eggGroups.map((g) => eggGroupLabel(g.name)).join('/')}
+              蛋组：{p.eggGroups.map((g) => eggGroupLabel(g.name)).join('/')}
             </span>
           )}
         </div>

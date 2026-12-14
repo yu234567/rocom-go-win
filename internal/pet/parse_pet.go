@@ -38,6 +38,29 @@ func FindNewPet(body []byte) *pb.PetData {
 	return found
 }
 
+// FindNewPetVerified 与 FindNewPet 类似,但对 **name 为空** 的候选(新版捕捉回包就是这样),
+// 用 hasName(confId) 回调验证 confId 是否是已知宠物 —— 避免把奖励包里那些
+// confId 乱填的垃圾子结构(实测有 confId=100984/122987 之类)误当成新宠物。
+// hasName 一般由 gamedata.DB.Species(confId) 提供(查得到名字即为真宠物)。
+func FindNewPetVerified(body []byte, hasName func(uint32) bool) *pb.PetData {
+	var found *pb.PetData
+	wire.Walk(body, func(v []byte) bool {
+		if found != nil {
+			return false
+		}
+		var pd pb.PetData
+		if proto.Unmarshal(v, &pd) == nil && pd.GetGid() > 0 && pd.GetConfId() > 1000 {
+			// name 有中文直接认;name 空则用名称表验证 confId。
+			if hasCJK(pd.GetName()) || (len(pd.GetName()) == 0 && hasName != nil && hasName(pd.GetConfId())) {
+				found = &pd
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
 // ParseFreeRsp 解析 ZonePetFreeRsp(放生)的 body,返回被放生的 gid 列表。
 // 消息结构: { RetInfo ret_info=1; repeated uint32 pet_gid=2; }(packed 与非 packed 都兼容)。
 func ParseFreeRsp(body []byte) []uint32 {

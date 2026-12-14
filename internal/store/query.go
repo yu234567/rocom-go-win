@@ -81,16 +81,24 @@ func buildWhere(f Filter, account string) (string, []any) {
 	where := []string{"account=?"}
 	args := []any{account}
 	if f.Search != "" {
-		// 搜索同时匹配「名字 / 种类 / 蛋组」:玩家常按蛋组找精灵(输入「天空」或口语
-		// 「天空组」)。蛋组名本身不带「组」后缀,故去掉后缀再匹配一次 —— 否则
-		// 输入「天空组」一个都命中不了。去完为空(如只输入「组」)时退回原词,
-		// 避免 LIKE '%%' 把全部宠物放出来。
-		eg := strings.TrimSuffix(f.Search, "组")
-		if eg == "" {
-			eg = f.Search
+		// 数值搜索: +100 / -100 = 声音(voice)精确等于该值。
+		// 声音范围 -100~100:「+100」=婉转声(满声),「-100」=粗嗓门(负满声)。
+		// 带符号是为了避免直接搜 "100" 时被当成名字/蛋组的模糊词;签号说明这是数值比较。
+		if v, ok := parseVoiceSearch(f.Search); ok {
+			where = append(where, "voice = ?")
+			args = append(args, v)
+		} else {
+			// 搜索同时匹配「名字 / 种类 / 蛋组」:玩家常按蛋组找精灵(输入「天空」或口语
+			// 「天空组」)。蛋组名本身不带「组」后缀,故去掉后缀再匹配一次 —— 否则
+			// 输入「天空组」一个都命中不了。去完为空(如只输入「组」)时退回原词,
+			// 避免 LIKE '%%' 把全部宠物放出来。
+			eg := strings.TrimSuffix(f.Search, "组")
+			if eg == "" {
+				eg = f.Search
+			}
+			where = append(where, "(name LIKE ? OR species LIKE ? OR egg_groups LIKE ? OR egg_groups LIKE ?)")
+			args = append(args, "%"+f.Search+"%", "%"+f.Search+"%", "%"+f.Search+"%", "%"+eg+"%")
 		}
-		where = append(where, "(name LIKE ? OR species LIKE ? OR egg_groups LIKE ? OR egg_groups LIKE ?)")
-		args = append(args, "%"+f.Search+"%", "%"+f.Search+"%", "%"+f.Search+"%", "%"+eg+"%")
 	}
 	addEq := func(col, val string) {
 		if val != "" {
@@ -507,4 +515,24 @@ func (sc *Scoped) FilterOptions() map[string][]string {
 		rows.Close()
 	}
 	return out
+}
+
+// parseVoiceSearch 解析「+100 / -100」这种带符号的数值搜索词为声音(voice)值。
+// 仅当文本是「可选 +/- 号 + 数字」且数值在 -100..100 内时返回 ok=true。
+// 不带符号的纯数字不走这条(仍按名字模糊搜),避免误伤。
+func parseVoiceSearch(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	if s[0] != '+' && s[0] != '-' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+	if n < -100 || n > 100 {
+		return 0, false
+	}
+	return n, true
 }
