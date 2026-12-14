@@ -1,0 +1,74 @@
+# Python (scripts venv)
+/.venv/
+
+# 抓包产物
+/pcap/
+*.pcap
+*.pcap[0-9]*
+
+# 用户私有收件箱(外部上传的待处理文件,AI 勿动,见目录内 README)
+/_private-inbox-DO-NOT-TOUCH/
+
+# 运行时数据
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+
+# 自签 TLS 证书(-tls 时自动生成)
+rocom-cert.pem
+rocom-key.pem
+
+# 编译产物(二进制)
+# cmd/ 下每个命令 go build 的默认产出名与目录同名,四个都要列全 ——
+# 只列主程序的话,调试工具(pcapdump 等)编完会挂在 git status 里
+/rocom
+/rocom-go
+/movean
+/pbdump_descr
+/pcapdump
+/dist/
+
+# 前端依赖(构建产物 internal/server/web 需提交以便 go build 开箱即用)
+/web/node_modules/
+
+# Go 模块 vendor(本地离线构建缓存,不提交;go mod vendor 可随时重建)
+/vendor/
+
+# 编辑器 / 系统
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# 临时脚本(截图/调试用完即删,不提交)
+*.tmp.mjs
+*.tmp.js
+
+# verify 脚本运行时生成的探针构建目录(用完即弃,不提交)
+web/scripts/__probe-*/
+
+# IDE 本地项目数据(勿提交)
+.codebuddy/
+
+# 系统回收站(误放于工作区)
+/.Trash-0/
+
+# 本地虚拟 env(含 SMTP 授权码等密钥,勿提交)
+/.env.local
+
+# Python
+__pycache__/
+mdldbg
+
+# C# 解包工具(scripts/unpack)构建产物
+/scripts/unpack/bin/
+/scripts/unpack/obj/
+
+
+web/mock-dist/
+
+# Windows 编译产物
+*.exe
+*.dll

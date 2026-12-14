@@ -1,0 +1,117 @@
+/* —— 排行榜页(福布斯/盈利亏损双榜 + 每日称号,见 pages/leaderboard/Leaderboard.jsx) ——
+   每晚 00:05(北京时间)自动结算前一日数据,评出大富翁/赚钱王/败家子,当天佩戴一天。 */
+.rank-page { width: 100%; }
+.rank-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rank-head-right { display: flex; align-items: center; gap: 10px; }
+.rank-settle-note { font-size: 12px; color: var(--fg-dim); }
+
+/* 今日称号三卡(未结算时为待评选虚线卡) */
+.rank-titles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 4px; }
+.rank-title-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); box-shadow: var(--shadow-sm); min-width: 0;
+}
+.rank-title-card.pending { border-style: dashed; opacity: .75; background: var(--bg-2); }
+.rank-title-card.rich   { border-color: rgba(var(--c-wealth-rgb), .5);  background: linear-gradient(135deg, rgba(var(--c-wealth-rgb), .14), var(--bg-1) 55%); }
+.rank-title-card.earner { border-color: rgba(var(--c-earn-rgb), .45);  background: linear-gradient(135deg, rgba(var(--c-earn-rgb), .12), var(--bg-1) 55%); }
+.rank-title-card.spender{ border-color: rgba(var(--c-spend-rgb), .45);  background: linear-gradient(135deg, rgba(var(--c-spend-rgb), .12), var(--bg-1) 55%); }
+/* 称号卡的大图标:原先是 26px 的 emoji,换成 SVG 后由组件给 size=20。
+   用 flex 居中而非 line-height:图标与文字的基线本就不对齐,靠 flex 才稳。 */
+.rank-title-icon { display: flex; align-items: center; justify-content: center; line-height: 0; }
+.rank-title-card.rich .rank-title-icon { color: var(--c-wealth); }
+.rank-title-card.earner .rank-title-icon { color: var(--c-earn); }
+.rank-title-card.spender .rank-title-icon { color: var(--c-spend); }
+.rank-title-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rank-title-key { font-weight: 800; font-size: 15px; }
+.rank-title-card.rich .rank-title-key { color: var(--c-wealth); }
+.rank-title-card.earner .rank-title-key { color: var(--c-earn); }
+.rank-title-card.spender .rank-title-key { color: var(--c-spend); }
+.rank-title-who { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-title-none { color: var(--fg-dim); font-weight: 500; }
+.rank-title-desc { font-size: 11px; color: var(--fg-dim); }
+
+/* 提示条:未参加 / 未同步 */
+.rank-join-tip {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 12px 0 0; padding: 9px 14px; font-size: 13px;
+  border: 1px dashed var(--line); border-radius: var(--radius); background: var(--bg-2); color: var(--fg);
+}
+
+/* 双榜切换 */
+.rank-tabs { display: flex; gap: 8px; margin: 16px 0 12px; }
+.rank-tabs button {
+  padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--bg-2); color: var(--fg-dim);
+}
+.rank-tabs button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* 排行列表 */
+.rank-list { display: flex; flex-direction: column; gap: 8px; }
+.rank-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-1);
+  box-shadow: var(--shadow-sm); min-width: 0;
+  transition: background .15s ease, border-color .15s ease;
+}
+/* 排行行的 hover:**只做行高亮,不抬升**。
+   这些行是纯展示的 <div>(无 onClick、无 cursor:pointer),抬升是「可点」的语言,
+   用在这里等于骗用户去点一个点不动的东西 —— 比没有反馈更糟。
+   行高亮解决的是另一个问题:一行里有名次/昵称/称号/洛克贝/盈亏五段,
+   横向扫读时容易串行,给指针所在行铺个底色即可对齐视线。
+   .is-me(自己)已有蓝色描边环,是「这是你」的常驻标识,故连底色都不改,免得弱化它。 */
+@media (hover: hover) {
+  .rank-row:not(.is-me):hover { background: var(--bg-2); border-color: var(--accent); }
+}
+.rank-row.is-me { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow-sm); }
+.rank-row.is-unknown { opacity: .65; }
+.rank-pos { flex: none; width: 44px; text-align: center; }
+/* 前三名奖牌:图标走 currentColor,金银铜由名次给色 ——
+   原先是 🥇🥈🥉 三个 emoji,颜色写死在各家系统的字形里,改不了也统一不了。
+   SVG 化后名次色与 .rank-title 那套语义色同源,且能随主题微调。 */
+.rank-medal { display: inline-flex; align-items: center; justify-content: center; }
+.rank-medal.r1 { color: #ffc93c; } /* 金:比 --c-medal 更亮,前三名要跳出来 */
+.rank-medal.r2 { color: #c8ccd4; } /* 银 */
+.rank-medal.r3 { color: #cd8b52; } /* 铜 */
+.rank-no { font-weight: 700; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.rank-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.rank-uname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-me {
+  flex: none; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+/* 账号旁佩戴的称号徽标(账号下拉/商人页/排行榜行通用) */
+.rank-title {
+  flex: none; font-size: 11px; line-height: 1; padding: 3px 8px; border-radius: 999px;
+  font-weight: 700; white-space: nowrap;
+}
+.rank-title.t-rich    { background: rgba(var(--c-wealth-rgb), .16); color: var(--c-wealth); border: 1px solid rgba(var(--c-wealth-rgb), .5); }
+.rank-title.t-earner  { background: rgba(var(--c-earn-rgb), .14);  color: var(--c-earn); border: 1px solid rgba(var(--c-earn-rgb), .45); }
+.rank-title.t-spender { background: rgba(var(--c-spend-rgb), .14);  color: var(--c-spend); border: 1px solid rgba(var(--c-spend-rgb), .45); }
+
+/* 数值列:洛克贝 / 盈亏 / 基线 */
+.rank-num { flex: none; display: flex; align-items: baseline; gap: 10px; }
+/* 字重由 800 降到 700:子集里只有 700 一个字重,写 800 浏览器会做**合成加粗**
+   (把轮廓描粗一圈),比真 700 更糊也更胖。字号保持 15px 不动 —— 换字体后字面
+   大小会变,但那属于观感微调,不该在这里凭猜测改。 */
+.rank-coins { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: 15px; color: var(--gold, #e0a83c); font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+/* 标题行的奖杯图标:与 h2 文字居中对齐,并给一点右间距 */
+.rank-h2 { display: flex; align-items: center; gap: 8px; }
+.rank-h2 > svg { color: var(--c-wealth); flex: none; }
+.rank-profit { font-weight: 700; font-size: 15px; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.rank-profit.pos { color: var(--c-earn); }
+.rank-profit.neg { color: var(--c-spend); }
+.rank-sub { font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.rank-unknown { font-size: 12px; color: var(--fg-dim); }
+
+.rank-empty { padding: 30px 0; text-align: center; color: var(--fg-dim); font-size: 13px; }
+.rank-foot { margin-top: 12px; font-size: 11px; color: var(--fg-dim); text-align: center; }
+.rank-err { padding: 20px; color: var(--danger); font-size: 13px; }
+
+/* 窄屏:称号三卡收成单列 */
+@media (max-width: 700px) {
+  .rank-titles { grid-template-columns: 1fr; }
+  .rank-row { flex-wrap: wrap; }
+  .rank-num { width: 100%; justify-content: flex-end; }
+}

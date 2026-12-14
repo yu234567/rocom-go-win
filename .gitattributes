@@ -1,0 +1,16 @@
+# 统一行尾: 源码/脚本/文档一律 LF(项目含大量 .sh 与 Linux 构建脚本,
+# 若在 Windows 上被 core.autocrlf 转成 CRLF, 在 WSL/Linux 里运行会报错)。
+* text=auto eol=lf
+
+# 二进制资源不做行尾转换
+*.webp binary
+*.png binary
+*.gif binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.exe binary
+*.dll binary

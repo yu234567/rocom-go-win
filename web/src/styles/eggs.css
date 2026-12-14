@@ -1,0 +1,209 @@
+/* 精灵蛋页面:两段垂直 —— 孵蛋器(在孵的蛋,进度满的显示「可破壳」)、
+   仓库(其余蛋,每行六个,同游戏内布局)。卡片布局固定,缺信息留占位,保证等高。 */
+.eggs-cols { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.eggs-col-t { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.eggs-col-t .muted { font-weight: 400; font-size: 13px; }
+
+/* 孵蛋器:3 张卡片弹性填充整行(大屏 3 张均分,看起来也是三等分),但每格有宽度下限
+   (min-width:260px),容器不够宽时 flex 换行、宁可用尽行宽也不把卡片压扁丢信息;
+   空格子与卡片同宽补位,不足 3 格时占住后面的坑。 */
+.eggs-incu { display: flex; flex-wrap: wrap; gap: 10px; }
+.eggs-incu .egg-card, .eggs-incu .egg-slot-empty { flex: 1 1 300px; min-width: 260px; }
+.eggs-bag { min-width: 0; }
+
+/* 孵化加速徽章:「加速中 ×5」。
+   用金色(--gold)而非主色:加速只在「孵蛋加速日」这类活动期间才有,是**值得注意
+   的异常态**而非常态,颜色要与仓库标题那种静信息拉开;同时与全站的极值高亮
+   (.val-hot-hi)同色系,语义一致 —— 都是「这个数不一般」。
+   淡金底 + 金边 + 金字,而不是实心底:实心的 .pill-gold 是给「了不起的天分」那种
+   确定性标签用的,这里只是估算值,视觉上不该那么重。 */
+.incu-boost {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .02em;
+  color: var(--gold); border: 1px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  white-space: nowrap; cursor: help; font-variant-numeric: tabular-nums;
+}
+
+/* 测速组件:一行「状态提示 + 按钮」。
+   提示文案是**引导玩家去游戏里操作**的,比按钮本身更重要 —— 玩家不知道要开两次
+   孵蛋器,光给个按钮他只会愣住。故文案占主位、按钮退成次要操作(弱化描边)。
+   对齐方式与孵蛋器标题一致(左对齐、紧跟其后),视觉上属于同一组控制区。 */
+.eggs-speed {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12px; line-height: 1.5;
+}
+.eggs-speed-tip { opacity: .75; }
+/* 完成后提示转实色:这时它说的是「实测倍率 ×N」,是个**结论**而非引导,
+   该比引导态更显眼一点(但不用金色,金色留给加速日活动这种全局异常) */
+.eggs-speed-tip.on { opacity: 1; font-weight: 700; }
+.eggs-speed-tip b { font-weight: 700; }
+
+/* 测速按钮:小号、描边。开始测速时用主色强调(它是这一步的主操作),
+   完成后退回弱化的次要操作(重新测速),避免抢走结论的注意力 */
+.eggs-speed-btn {
+  padding: 2px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--line, #8884); background: transparent;
+  color: inherit; opacity: .8; cursor: pointer; transition: opacity .15s;
+}
+.eggs-speed-btn:hover:not(:disabled) { opacity: 1; }
+.eggs-speed-btn:disabled { opacity: .45; cursor: default; }
+/* 引导态(测速/取消):主色描边 + 淡底,把主操作凸显出来 */
+.eggs-speed-btn.on {
+  color: var(--accent, var(--gold)); border-color: currentColor;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  opacity: 1;
+}
+
+/* 孵蛋器标题旁的提示图标:比数字(13px)小;深色主题下黑色 svg 反白显示 */
+.incu-tip { position: relative; display: inline-flex; }
+.incu-tip-ic {
+  width: 11px; height: 11px; cursor: pointer; opacity: .55;
+  filter: invert(.85); transition: opacity .15s;
+}
+.incu-tip-ic:hover { opacity: .9; }
+/* 点击弹出的提示气泡:半透明深底、浅字,浮在图标上方,底部小箭头指向图标 */
+.incu-tip-bubble {
+  position: absolute; left: 50%; bottom: calc(100% + 7px); transform: translateX(-50%);
+  padding: 6px 10px; border-radius: 8px;
+  background: rgba(var(--tip-bg-rgb), .94); color: var(--tip-fg);
+  border: 1px solid var(--tip-line); box-shadow: var(--shadow);
+  font-size: 12px; font-weight: 400; line-height: 1.5; white-space: nowrap;
+  z-index: var(--z-tip); pointer-events: auto;
+}
+.incu-tip-bubble::after {
+  content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  /* 小箭头的颜色必须与气泡底色**同一个变量**:原先这里写死 rgba(11,14,19,.94),
+     改气泡底色时箭头不会跟着变,会留下一条颜色对不上的三角。
+     注意它不能直接用 var(--tip-bg) —— 气泡是半透明的(.94),箭头若用实心
+     变量会在与气泡相接处露出一条更实的色差,故同样取 rgb 分量 + .94。 */
+  border: 5px solid transparent; border-top-color: rgba(var(--tip-bg-rgb), .94);
+}
+/* 窄屏:气泡改在图标下方弹出,避免顶到视口上沿 */
+@media (max-width: 560px) {
+  .incu-tip-bubble { bottom: auto; top: calc(100% + 7px); }
+  .incu-tip-bubble::after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: rgba(var(--tip-bg-rgb), .94); }
+}
+
+/* 孵蛋器空格子:虚线框,与卡片同宽,占位说明「这一格还能放一颗」 */
+.egg-slot-empty {
+  border: 1px dashed var(--line); border-radius: var(--radius-lg); color: var(--fg-dim);
+  min-height: 96px; display: flex; align-items: center; justify-content: center; font-size: 13px;
+}
+
+.eggs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.eggs-sorts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.eggs-sorts .btn { padding: 4px 10px; }
+.eggs-search { width: 170px; flex: none; }
+
+/* 背包网格:宽屏一行六个(同游戏内),窄了逐档减列。 */
+.egg-grid { display: grid; gap: 10px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1450px) { .egg-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .egg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) {
+  /* 空格子在手机上一个就占一行,却只是说「这一格还能放一颗」——标题的 n/3 已经说清了,
+     故窄屏一律收起(空着几格、还是一颗都没在孵,都不占高度)。
+     孵蛋器卡片因 min-width 下限自动换行排布,不强制挤进一行。 */
+  .egg-slot-empty { display: none; }
+  .egg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* 手机上背包**仍是双列**(同游戏内孵蛋页选蛋的那个两列格子)。卡片只剩 ~155px 宽,
+   头部「蛋图 | 名称 | 角标+头像」三段并排放不下,故让名称换到第二行独占整行:
+   名称块(egg-title)order:1 排到最后 + flex-basis:100% 自然折行,拿到整卡宽度,
+   不至于被省略成两三个字;蛋图与角标组(都是定宽小图)留在第一行两端。
+   孵蛋器卡片窄屏时按 min-width 下限单列/双列,同样套用折行保信息,故不限定 .egg-grid 内。 */
+@media (max-width: 560px) {
+  .egg-grid { gap: 8px; }
+  .egg-grid .egg-card, .eggs-incu .egg-card { padding: 8px; }
+  .egg-grid .egg-head, .eggs-incu .egg-head { flex-wrap: wrap; gap: 6px; }
+  .egg-grid .egg-marks, .eggs-incu .egg-marks { margin-left: auto; }
+  .egg-grid .egg-title, .eggs-incu .egg-title { order: 1; flex-basis: 100%; }
+  .egg-grid .egg-row-y, .eggs-incu .egg-row-y { display: none; } /* 时间只留「月-日 时:分:秒」,年份省下的宽度够放完分秒 */
+}
+
+.egg-card {
+  border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-1);
+  padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+/* 蛋卡的 hover 补上抬升(三件套的第三件)。
+   投影**保留蓝色调**不走 --shadow-lift:这张卡的静态影子是中性黑(--shadow-sm),
+   换成蓝等于「影子变了颜色」,反而突兀;而这里的蓝本就与边框的 accent 同色,
+   是「发光的边」而不是「浮起的卡」,与中性投影是两种语言,故不强行统一。 */
+@media (hover: hover) {
+  .egg-card:hover {
+    border-color: var(--accent);
+    transform: translateY(var(--lift)); box-shadow: 0 4px 14px rgba(var(--c-accent-rgb), .12);
+  }
+}
+
+/* 头部:蛋图 | 名称+奖牌标签 | 品类角标+孵出物种头像 */
+.egg-head { display: flex; align-items: flex-start; gap: 8px; }
+.egg-icon { width: 44px; height: 44px; object-fit: contain; flex: none; }
+.egg-title { flex: 1; min-width: 0; }
+.egg-name {
+  font-weight: 600; font-size: 14px; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.egg-tags { display: flex; gap: 4px; margin-top: 4px; min-height: 20px; }
+.egg-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px;
+  border: 1px solid var(--accent); color: var(--accent); white-space: nowrap;
+}
+/* 奖牌小图:缺图(未 embed)时不占位,自然退成纯文字 chip */
+.egg-chip-img { width: 14px; height: 14px; object-fit: contain; }
+
+.egg-marks { display: flex; align-items: center; gap: 4px; flex: none; }
+.egg-type { width: 20px; height: 20px; object-fit: contain; }
+.egg-pet { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+.egg-pet.ph {
+  display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--line); color: var(--fg-dim); font-size: 13px;
+}
+
+/* 信息行:标签 值 百分位;三段各自定宽,竖着看是一列。 */
+.egg-rows { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.egg-row { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.egg-row-k { font-size: 12px; flex: none; }
+.egg-row-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.egg-row-p { font-size: 12px; flex: none; opacity: .8; }
+
+/* 孵化进度条 */
+.egg-hatch { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.egg-bar { flex: 1; height: 8px; border-radius: 999px; background: var(--bg-3); overflow: hidden; min-width: 60px; }
+.egg-bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width .5s linear; }
+.egg-eta { font-size: 12px; opacity: .8; flex: none; white-space: nowrap; }
+
+/* 随机蛋「猜猜孵出谁」:默认走本地解包数据反推,第三方复核是可选(见 api_egg_query.go) */
+.egg-guess { margin-top: 8px; }
+.egg-guess-btn { width: 100%; }
+.egg-guess-res { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.egg-guess-line { font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.egg-guess-line.err span { color: var(--red); }
+.egg-guess-list { max-height: 200px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.egg-guess-item { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.egg-guess-img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; background: var(--bg-3); }
+.egg-guess-txt { min-width: 0; }
+.egg-guess-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 结果下方两个按钮(第三方复核 / 关闭)并排,换行时靠左对齐 */
+.egg-guess-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* 双亲快照:固定两行高度(没有也留着),卡片才不会一张高一张矮 */
+.egg-parents {
+  border-top: 1px solid var(--line); padding-top: 6px;
+  display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px;
+}
+.egg-parent {
+  display: flex; align-items: center; gap: 6px; text-align: left; min-width: 0;
+  background: none; border: 0; padding: 1px; cursor: pointer; color: inherit; font: inherit;
+}
+.egg-parent:hover .egg-parent-txt { color: var(--accent); }
+.egg-parent img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
+.egg-parent-noimg { width: 22px; text-align: center; flex: none; }
+.egg-parent-txt { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.egg-parent-ph2 { font-size: 12px; color: var(--fg-dim); padding-left: 2px; }
+.egg-amb { color: var(--gold); }

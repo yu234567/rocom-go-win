@@ -1,0 +1,148 @@
+/* 捕获事件页:事件流列表 + 高亮规则侧栏。 */
+
+/* 顶部工具条复用 .toolbar/.list-toolbar,铺满主区;不用 h3,避免标题行过高、内容下移 */
+.event-head { }
+.event-title { font-weight: 700; font-size: 15px; }
+/* 事件主区自适应填充:工具条/统计固定,事件列表填满剩余视口高度内部滚动。
+   实时事件流专用——新事件从顶部推入时列表不跳动、统计区常驻可见。
+   高度 = 视口 - 顶栏(64) - .content 上下 padding(16×2);dvh 兼容移动端地址栏伸缩。 */
+.events-main { display: flex; flex-direction: column; height: calc(100vh - 96px); height: calc(100dvh - 96px); min-height: 0; }
+.events-main .event-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.event-list { display: flex; flex-direction: column; gap: 8px; }
+/* 事件统计:总览卡 + 近30天柱状图 + 热门形态排行(数据来自 /api/events/stats)。
+   桌面端两列网格填充右侧空白:总览卡跨整行,柱状图与热门排行左右并排;
+   移动端回退单列(见下方媒体查询)。
+   min-width:0 防内部超宽内容(如柱状图日期文字)撑破网格/父级导致整页横向滚动。 */
+.event-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; min-width: 0; }
+.stat-cards { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.stat-card {
+  flex: 1 1 72px; min-width: 72px; padding: 8px 10px; text-align: center;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-1);
+  transition: border-color .15s ease;
+}
+.stat-card:hover { border-color: var(--accent); }
+/* 展示数字用 --font-num:这些是整个页面最该被一眼看到的数。
+   tabular-nums 仍需保留 —— Bricolage 的比例数字不等宽,等宽靠这个属性打开;
+   字体加载失败回退系统字体时,也靠它保证各位对齐。 */
+.stat-num { font-size: 18px; font-weight: 700; line-height: 1.2; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.stat-label { font-size: 12px; color: var(--fg-dim); }
+.stat-chart {
+  display: flex; align-items: flex-end; gap: 2px; height: 100%; min-height: 72px; padding: 8px 8px 4px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-1);
+  min-width: 0; overflow: hidden; /* 移动端 30 根柱每根仅 ~12px,日期文字溢出会撑破父级出现整页横向滚动,这里裁掉 */
+  /* 桌面两列网格中撑满行高:与右侧热门排行等高,填充空白(行高由右侧内容决定);
+     移动端单列时行高由内容决定,height:100% 无效,由媒体查询覆盖回固定高度 */
+}
+/* 分页控件:每页条数 + 页码 + 上/下一页,居中一行(窄屏换行) */
+.event-pager {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 4px 0 2px; flex-wrap: wrap;
+}
+.pager-size { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
+.pager-size .dropdown { display: inline-flex; }
+.pager-size .dropdown-trigger { width: auto; min-width: 64px; padding: 4px 6px; font-size: 12px; }
+.bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; }
+.bar-fill { width: 100%; background: var(--accent); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; transition: opacity .15s ease; }
+.bar:hover .bar-fill { opacity: 1; }
+.bar-day { font-size: 10px; color: var(--fg-dim); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.stat-top { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-1); min-width: 0; }
+.top-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.top-name { flex: 0 0 88px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-track { flex: 1; height: 8px; border-radius: 999px; background: var(--bg-3); overflow: hidden; }
+.top-fill { height: 100%; background: var(--accent); border-radius: 999px; opacity: .85; }
+.top-n { flex: none; min-width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
+.event {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg-1);
+  transition: border-color .15s ease, background .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+/* hover 三件套:变色 + 抬升 + 投影。只有「变色」时,行与背景是同色系,
+   指针停在两行之间很难确认到底选中的是哪一行;抬 1px 给出的是**位置**反馈,
+   与颜色无关,暗色亮色都成立。
+   包在 (hover:hover) 里:触屏上 :hover 会在点完后**粘住**直到点别处,
+   抬起来的行一直不落回去,看着像卡住了。 */
+@media (hover: hover) {
+  .event:hover {
+    border-color: var(--accent); background: var(--bg-2);
+    transform: translateY(var(--lift)); box-shadow: var(--shadow-lift);
+  }
+}
+/* 事件入场:逐条上浮(前 8 项递增 30ms,之后不再加延迟 —— 一屏几十条,
+   每项都加延迟会让末尾那条晚一秒才出现,像是卡了)。
+   新事件由 SSE 从顶部推入时也会播这一条:那正是想要的效果 ——
+   「刚抓到一只」这件事被看见,而不是无声地出现在列表顶端。
+   用 both:动画结束前的首帧也是 from 态,不会先闪一下不透明的元素。 */
+@keyframes event-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.event-list > * { animation: event-in .28s ease-out both; }
+.event-list > *:nth-child(1) { animation-delay: 0s; }
+.event-list > *:nth-child(2) { animation-delay: .03s; }
+.event-list > *:nth-child(3) { animation-delay: .06s; }
+.event-list > *:nth-child(4) { animation-delay: .09s; }
+.event-list > *:nth-child(5) { animation-delay: .12s; }
+.event-list > *:nth-child(6) { animation-delay: .15s; }
+.event-list > *:nth-child(7) { animation-delay: .18s; }
+.event-list > *:nth-child(8) { animation-delay: .21s; }
+/* 高亮命中(hl)的事件本来就有金边 + 金色底,再叠位移会把它和相邻行的
+   对齐关系打乱(列表是竖着扫的,一行凸出来反而割裂);故只保留淡入。 */
+.event-list > .event.hl { animation-name: event-fade-in; }
+@keyframes event-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.event-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 序号/名称/时间同一行,时间靠右;空间不足时时间换行到下一行仍靠右 */
+.event-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.event-row .pet-name { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.event .event-seq { font-size: 13px; font-variant-numeric: tabular-nums; }
+.event .event-time { margin-left: auto; font-size: 12px; white-space: nowrap; }
+.event.hl { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; background: color-mix(in srgb, var(--gold) 9%, transparent); }
+/* 事件行:序号 / 名称 / 时间统一 13px */
+.event-row, .event-row .pet-name, .event .event-seq, .event .event-time { font-size: 13px; }
+
+/* 高亮规则侧边栏标题行:标题在左、AND/OR 切换靠右;✕ 关闭仅移动端抽屉显示 */
+.rules-header { display: flex; align-items: center; gap: 10px; }
+.rules-title { margin: 0; font-size: 15px; }
+.rules-close { display: none; }
+/* 规则编辑:各维度纵向堆叠,label 在上、chip 换行在下(同宠物列表筛选条件) */
+.rule-groups { display: flex; flex-direction: column; gap: 12px; }
+/* 「种类」自由输入:输入框弹性填充、按钮不缩 */
+.rule-species-add { display: flex; gap: 8px; }
+.rule-species-add .input { flex: 1 1 auto; min-width: 0; max-width: 240px; }
+.rule-species-add .btn { flex: none; white-space: nowrap; }
+/* 多规则联合逻辑:说明文字 + AND/OR 切换,两端对齐 */
+.rule-logic { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rule-logic-toggle { display: flex; gap: 4px; margin-left: auto; }
+.muted.small { font-weight: 400; font-size: 13px; }
+
+@media (max-width: 760px) {
+  /* 事件页:列表已内部滚动,去掉 .content 为滚动页预留的 72px 底距,只留与两侧一致的 12px */
+  .content:has(.events-page) { padding-bottom: 12px; }
+  /* 统计区回退单列:窄屏两列太挤,柱状图与热门排行纵向堆叠 */
+  .event-stats { grid-template-columns: 1fr; }
+  /* 单列下行高由内容决定,height:100% 无效,柱状图固定回 72px */
+  .stat-chart { height: 72px; }
+  /* 高度 = 视口 - 顶栏(~46) - .content padding(12×2) - 底部导航(~51);留 3px 余量 */
+  .events-main { height: calc(100vh - 124px); height: calc(100dvh - 124px); }
+  /* 移动端抽屉:标题行吸顶,✕ 关闭显示(标题与 AND/OR 同行,靠右) */
+  .rules-header {
+    position: sticky; top: 0; z-index: var(--z-base); background: var(--bg-1);
+    padding: 12px 0 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  }
+  .rules-close { display: inline-flex; }
+  /* 事件页头部:窄屏收紧按钮间距(按钮本身已是图标,标题「共 N 只」不再被挤到两行) */
+  .event-head { gap: 8px; }
+
+  /* 事件卡片:窄屏收紧内边距与间距,给内容留更多横向空间 */
+  .event { padding: 8px 10px; gap: 8px; }
+  /* 摘要行(性格 · 特长 · W · V · 地点)允许折行,避免窄屏溢出或横向滚动 */
+  .pet-sub { word-break: break-word; }
+  /* 名称行:窄屏允许序号/名称/时间换行,时间自然落到下一行右对齐,
+     避免三者挤一行导致名称被过度压缩 */
+  .event-row { flex-wrap: wrap; }
+  .event .event-time { margin-left: auto; }
+}
+
+/* 超窄屏(竖屏手机):进一步收紧,头像略小、统计柱状图日期缩写 */
+@media (max-width: 420px) {
+  .event { padding: 7px 8px; gap: 7px; }
+  .event .pet-avatar { width: 30px; height: 30px; font-size: 14px; }
+  .stat-chart { height: 56px; }
+  .bar-day { font-size: 9px; }
+}

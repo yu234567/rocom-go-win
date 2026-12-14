@@ -1,0 +1,172 @@
+/* 侧栏面板与页面工具条:宠物列表筛选/事件规则/地图图层共用同一套
+   「桌面常驻左列 + 移动端侧滑抽屉」结构(.list-layout / .filters / .filter-group)。 */
+
+/* 侧栏宽度自适应:clamp(260px, 20vw, 312px)。
+   原先钉死 312px —— 1024~1200 的笔记本上主区只剩 ~660px,而宠物表格需要 ~1160px,
+   横向滚动条必然出现。窄屏收到下限 260px 能匀出 50px 给主区;宽屏封顶 312px,
+   免得侧栏跟着视口无限变宽(筛选控件是 chips + 下拉,宽了也没更多内容可放)。
+   用 clamp 而非加断点:侧栏宽是连续变量,断点的那几档跳变没有依据。 */
+.list-layout { display: grid; grid-template-columns: clamp(260px, 20vw, 312px) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+/* grid 项默认 min-width: auto,会被内部宽内容(1160px 的宠物表格)撑破,
+   导致 1fr 列实际宽到 1160px、整个 .list-layout 超出 .content/视口,
+   顶栏账号栏被挤出屏幕、.table-wrap 的 overflow-x:auto 也因父级无固定宽而失效。
+   显式 min-width:0 让 1fr 列可缩,overflow 才能落在 .table-wrap 自身上(单组件横向滚动)。 */
+.list-layout > section { min-width: 0; }
+.filters {
+  position: sticky; top: 64px; background: var(--bg-1); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); padding: 14px; display: flex; flex-direction: column; gap: 11px; max-height: calc(100vh - 90px); overflow: auto;
+  box-shadow: var(--shadow-sm);
+}
+/* 分组改成卡片后,组与组之间不需要 14px —— 卡片自带的边框已划出边界,
+   间距只需「不贴在一起」即可(11px)。原先 14px 是在给那条弱分隔线留白,
+   现在留白的作用由边框接手了。 */
+.filters > .filter-sec + .filter-sec { margin-top: 0; }
+.filter-group { display: flex; flex-direction: column; gap: 7px; }
+/* 组内小标签(系别 / 变异 / 性别 / 天分 …):块内找项用,权重**低于**组标题。
+   原先带一条 3px 渐变竖条 + uppercase,视觉比重比 .filter-sec 的组标题还大 ——
+   主次颠倒了:扫视时先定位到块(组标题),再在块内找项(本标签)。
+   去掉竖条与 uppercase 后,层次回到「组名 > 项名」,且中文没有大小写概念,
+   uppercase 对它本就无意义(只把字距拉散了)。 */
+.filter-group > label {
+  font-size: 11px; color: var(--fg-dim); letter-spacing: .02em;
+  display: flex; align-items: center; gap: 6px;
+}
+/* 筛选抽屉的标题栏/底部条/遮罩:仅移动端显示,桌面隐藏 */
+.filters-bar, .filters-foot, .filters-backdrop { display: none; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 系别筛选按钮内的属性小图 */
+.chip-ic { width: 15px; height: 15px; object-fit: contain; }
+/* 蛋组 chip 的选中态取蛋组语义色(与宠物卡片上的 .egg-group 标签同色),而非系别
+   chip 的实心主色:同一侧栏里两组 chip 外形一样,而蛋组在卡片上一直是这个蓝灰色,
+   沿用它能让「面板里选的那组」与「卡片上标的那组」一眼对上;
+   边框提亮到字色,淡底才不至于和未选中态的灰底混淆。 */
+.chip-egg.on { background: var(--c-egggroup-d); border-color: var(--c-egggroup); color: var(--c-egggroup); }
+.chip-egg.on:hover { background: var(--c-egggroup-d); border-color: var(--c-egggroup); color: #fff; }
+/* 开关组(变异 / 性别 / 奖牌特征):gap 与 .chips 一致 —— 它们同属"一排可点的
+   筛选按钮",间距不同会让人以为不是一类控件。 */
+.toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---- 按键式筛选开关(见 FilterPanel.jsx 的 Toggle / Radio)----
+   原生 input 铺满整块并透明:整块按键都是命中区(>=32px,移动端 36px),
+   而键盘 Tab/空格与读屏的「已选中」播报仍由原生控件承担。
+
+   几何取 .chip 同款(胶囊 + padding):与同面板的系别按钮一眼同类。
+   选中态则取 --accent-soft 淡底 + 主色字,而不是 .chip.on 的实心主色 ——
+   这些开关常有多个同时选中(如奖牌特征可 4 个全开),实心会把面板糊成
+   一片主色、抢走系别与性格方阵的注意力;淡底在多选时仍清晰可辨且不喧宾夺主。
+   这与 .viewseg-b.on(视图开关选中)完全同色,即项目里「开关型选中」的统一语言。 */
+/* 关闭态用 --sw-off-* 中性灰(见 base.css 该组变量的注释):
+   与 .on 的蓝是**色相级**的差别,不只是深浅 —— 扫视时不用比对就能分。 */
+.toggle {
+  position: relative; display: inline-flex; align-items: center;
+  min-height: 32px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--sw-off-line);
+  background: var(--sw-off-bg); color: var(--sw-off-fg);
+  font-size: 13px; cursor: pointer; user-select: none;
+  transition: border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.toggle:active { transform: scale(.97); }
+/* input 铺满并透明:点按键任意位置都能切换,且保留原生语义与键盘可达 */
+.toggle > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.toggle.on {
+  background: var(--accent-soft); border-color: var(--accent);
+  color: var(--accent); font-weight: 600;
+}
+/* 焦点环:只在键盘聚焦时出现(与 .btn:focus-visible 同口径),鼠标点击不留环。
+   :has() 用于把 input 的焦点状态投射到整块按键上 —— 不支持时仅少个环,
+   不影响「选中了没」的显示(那由 React 加的 .on 负责)。 */
+.toggle:has(> input:focus-visible) {
+  outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
+}
+
+/* —— hover 只做**中性**提亮,不碰主色 ——
+ *
+ * 主色(--accent)是「选中」的专属语义,见上面的 .toggle.on。
+ * 两者曾都写 --accent:取消勾选后鼠标还停在按键上,边框依旧是蓝的,
+ * 与开着只差一层 0.14 alpha 的底色 —— 扫视时根本分不清开还是关。
+ * 用户实测反馈正是这句:「取消后还有蓝色光圈在,不容易看出是否关闭」。
+ *
+ * 改用中性通道后,「蓝」只表示选中:
+ *   关 + 不悬停  深底 + 灰边 + 灰字
+ *   关 + 悬停    底微提 + 中性边 + 亮字      ← 无蓝
+ *   开(任何时候) 淡蓝底 + 蓝边 + 蓝字 + 加粗  ← 只有这里有蓝
+ *
+ * 包进 @media (hover: hover):触摸设备上 :hover 会**粘住**(点完一直保持
+ * 到点别处),带主色的 hover 在手机上就会让「刚取消」的按键一直显示蓝边 ——
+ * 这正是本问题的移动端版本。与 .pet-card:hover 同口径。 */
+@media (hover: hover) {
+  .toggle:hover {
+    border-color: var(--sw-off-line-hi); color: var(--sw-off-fg-hi);
+    background: var(--sw-off-bg-hi);
+  }
+  /* 选中 + 悬停:保住主色语义,只把底再压深一档表示"可点"。
+     必须显式写 —— 它与 .toggle:hover 特异性相同,只靠源码顺序太脆,
+     一旦有人调整规则顺序,「开着悬停」就会静默变成中性灰。 */
+  .toggle.on:hover {
+    border-color: var(--accent); color: var(--accent);
+    background: rgba(var(--c-accent-rgb), .22);
+  }
+}
+/* 性别符号在按键里:加大加粗与列表里一致(见 pet.css 的 .gender) */
+.toggle .gender { font-size: 1.15em; font-weight: 800; }
+.range { display: flex; align-items: center; gap: 6px; }
+.range input { width: 64px; }
+
+.toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.toolbar .input { max-width: 280px; }
+.sort-select { max-width: 130px; }
+.spacer { flex: 1; }
+
+@media (max-width: 760px) {
+  .list-layout { grid-template-columns: 1fr; }
+  /* 工具栏:窄屏去掉弹性占位、收紧间距并缩窄排序下拉,让「共 N 只」并回按钮行而非独占一行
+     (用专属 .list-toolbar 类,避免波及嵌在列表内的详情弹窗 .toolbar) */
+  .list-toolbar { gap: 8px; }
+  .list-toolbar .spacer { display: none; }
+  .list-toolbar .btn { padding: 7px 10px; }
+  .sort-select { max-width: 104px; }
+  /* 侧栏改为左侧抽屉:盖在内容上而非把列表推下去,关闭入口始终在顶部 */
+  .filters {
+    position: fixed; top: 0; left: 0; bottom: 0; width: min(86vw, 360px);
+    max-height: none; margin: 0; z-index: var(--z-drawer); border-radius: 0;
+    border: none; border-right: 1px solid var(--line); box-shadow: var(--shadow);
+    overflow-y: auto; padding: 0 14px 14px;
+    transform: translateX(-100%); transition: transform var(--dur-slow) var(--ease-out);
+  }
+  .filters:not(.collapsed) { transform: none; }
+  /* 标题栏吸顶、底部条吸底,长面板滚动时始终可见 */
+  .filters-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: var(--z-base); background: var(--bg-1);
+    padding: 12px 0 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  }
+  .filters-title { font-weight: 700; font-size: 15px; }
+  .filters-foot {
+    display: flex; gap: 10px; position: sticky; bottom: 0; background: var(--bg-1);
+    padding: 10px 0 2px; margin-top: 4px; border-top: 1px solid var(--line);
+  }
+  .filters-foot .btn { flex: 1; }
+  /* 抽屉里状态条**不吸顶**:顶部已有 .filters-bar(含关闭入口)吸顶,两条 sticky
+     叠在同一位置会互相盖住。抽屉底部条另有「查看 N 只」,计数信息不缺,
+     故这里退回常规流式,只把负 margin 按抽屉的 padding(左右 14)对齐。 */
+  .filter-status {
+    position: static; margin: 0 -14px; padding: 10px 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .filters-backdrop {
+    display: block; position: fixed; inset: 0; z-index: var(--z-scrim); background: rgba(0, 0, 0, .45);
+    opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease;
+  }
+  .filters-backdrop.show { opacity: 1; visibility: visible; }
+  /* 开关的触控基线:抽屉里是拇指操作,32px 偏小(与 .btn / .chip 的移动端规则同口径) */
+  .toggle { min-height: 36px; padding: 0 14px; }
+  .toggles { gap: 8px; }
+}
+
+/* 工具条上的「筛选/规则」抽屉入口:仅移动端显示 */
+.filter-toggle { display: none; }
+@media (max-width: 760px) {
+  .filter-toggle { display: inline-flex; }
+}

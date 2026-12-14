@@ -1,0 +1,581 @@
+/* 草系徽章试炼页:上半是「本局」的实时镜像(进度/宠物/节点/商店/流水),
+   下半是账号档案(战绩/常用形态/各系进度/见闻录)。数据由 SSE trial 整份覆盖。 */
+
+.trial-page { display: flex; flex-direction: column; gap: 12px; }
+.trial-page .toolbar-hint { font-size: 13px; }
+.trial-page .spacer { flex: 1; }
+
+/* 本局 / 档案 切换:与页面其它胶囊同一套视觉,只做选中态 */
+.trial-tabs { display: inline-flex; gap: 4px; }
+.trial-tab {
+  font: inherit; font-size: 13px; line-height: 1.9; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line);
+  background: var(--bg-1); color: var(--fg-dim); cursor: pointer;
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.trial-tab.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+.trial-group { display: flex; flex-direction: column; gap: 8px; }
+.trial-group-t {
+  margin: 0; font-size: 14px; font-weight: 600; color: var(--fg-dim);
+}
+
+/* —— 进度条 —— */
+.trial-progress {
+  display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); padding: 12px; box-shadow: var(--shadow-sm);
+}
+.trial-progress-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 进行中的呼吸点:不依赖文字也能看出「还活着」 */
+.trial-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); flex: none;
+}
+.trial-dot.on { background: var(--green, var(--accent)); animation: trial-pulse 1.6s ease-in-out infinite; }
+@keyframes trial-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+
+.trial-bar {
+  height: 8px; border-radius: 999px; background: var(--bg-3); overflow: hidden;
+}
+.trial-bar-fill {
+  height: 100%; border-radius: 999px; background: var(--accent);
+  transition: width .3s var(--ease-out, ease);
+}
+
+.trial-meta {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px;
+}
+.trial-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 12px; line-height: 1.8; padding: 0 8px; border-radius: 999px;
+  background: var(--bg-3); color: var(--fg); border: 1px solid var(--line);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.trial-coin { color: var(--gold); border-color: var(--gold); }
+.trial-boss {
+  color: var(--red); border-color: var(--red); font-weight: 600;
+  background: color-mix(in srgb, var(--red) 12%, var(--bg-3));
+}
+.trial-bless { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.trial-reward { color: var(--green, var(--accent)); border-color: var(--green, var(--accent)); }
+.trial-note { font-size: 12px; }
+
+/* —— 层类型标签 —— */
+/* 首领层用与 BOSS 一致的红,强调这一层是硬仗;商人层(无战斗)用最暗的灰色,
+   与「要打架」的层拉开区分;NPC 层用强调色,因为它下面才会展开候选阵容。 */
+.trial-floor-boss {
+  color: var(--red); border-color: var(--red); font-weight: 600;
+  background: color-mix(in srgb, var(--red) 12%, var(--bg-3));
+}
+.trial-floor-merchant { color: var(--fg-dim); opacity: .8; }
+.trial-floor-npc { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+/* —— 第 7 层 NPC 候选阵容 —— */
+.trial-opps { display: flex; flex-direction: column; gap: 8px; }
+.trial-opp {
+  /* 原写 var(--radius, 8px) —— 而 --radius 是 10px,fallback 从未生效,
+     实际一直渲染成 10px。fallback 暴露的意图是 8px,改用 --radius-md 对上。
+     ⚠️ 这是本次唯一有视觉变化的改动(圆角 10px → 8px)。 */
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  padding: 8px 10px; background: var(--bg-2);
+}
+.trial-opp-name { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+/* NPC 编号是 wiki 那边的 id,与游戏内 npc_id 无关 —— 弱化显示,免得被当成官方编号 */
+.trial-opp-id { font-weight: 400; font-size: 11px; }
+.trial-opp-pets { display: flex; flex-wrap: wrap; gap: 10px; }
+.trial-opp-pet {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 12px; cursor: help;
+}
+.trial-opp-img { width: 30px; height: 30px; flex: none; }
+
+/* —— 结算 —— */
+.trial-result {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); padding: 10px 12px; font-size: 13px;
+}
+.trial-result.win { border-color: var(--green, var(--accent)); }
+.trial-result.win strong { color: var(--green, var(--accent)); }
+.trial-result.lose { opacity: .8; }
+
+/* —— 试炼宠物 —— */
+.trial-pet { display: flex; gap: 12px; align-items: flex-start; }
+.trial-pet-img {
+  width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: none;
+}
+.trial-pet-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.trial-pet-name {
+  font-weight: 600; font-size: 15px; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 血条:数字压在条上,不另占一行(省高度,且一眼能读出比值) */
+.trial-hp {
+  position: relative; height: 18px; border-radius: 999px;
+  background: var(--bg-3); overflow: hidden; max-width: 260px;
+}
+.trial-hp-fill {
+  height: 100%; background: linear-gradient(90deg, var(--green, var(--accent)), var(--accent));
+  transition: width .3s var(--ease-out, ease);
+}
+.trial-hp-t {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--fg); text-shadow: 0 1px 2px var(--bg-1);
+}
+
+/* 技能卡:出战槽(equipped)高亮,融合过的给出融合次数与被融合技能 */
+.trial-skills {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.trial-skill {
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--bg-1); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px;
+}
+.trial-skill.on { border-color: var(--accent); background: var(--accent-soft); }
+.trial-skill-head { display: flex; align-items: baseline; gap: 6px; }
+.trial-skill-slot { font-size: 11px; color: var(--fg-dim); }
+.trial-skill-id {
+  font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.trial-skill-desc {
+  /* 技能官方效果文案:灰小字、独立一行,不悬停也看得到 */
+  font-size: 12px; color: var(--fg-dim); line-height: 1.5;
+}
+.trial-skill-meta {
+  display: flex; gap: 8px; font-size: 12px; color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.trial-skill-fusion { color: var(--accent); font-weight: 600; }
+.trial-skill-merged {
+  font-size: 11px; color: var(--fg-dim); line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* —— 节点事件 —— */
+/* 三个事件并排。旧做法是套用 .trial-grid(最小 200px),卡片里塞了 5 个 id 后
+   挤成竖条,故单独给一套更宽的列宽:一屏三列时每张卡才有地方摊开抽取池。 */
+.trial-opts {
+  display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.trial-opt { display: flex; flex-direction: column; gap: 6px; }
+/* 整体方框:里面是「这只精灵自身的东西」(头像/奖励/抽取池/换奖励)。
+   换事件被有意留在框外 —— 它换掉的是整只精灵,不属于这只精灵的内容。 */
+.trial-opt-box {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); padding: 12px 10px; box-shadow: var(--shadow-sm);
+}
+/* 头像居中 + 右上角角标:角标用 absolute 挂在头像容器上,不占布局,
+   免得碎片数量变化时整张卡的高度跟着抖。 */
+.trial-opt-pet { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.trial-opt-avatar { position: relative; }
+.trial-opt-img {
+  width: 72px; height: 72px; border-radius: 50%; object-fit: cover;
+  background: var(--bg-3); display: block;
+}
+.trial-opt-extra {
+  position: absolute; top: -4px; right: -6px;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; border: 1px solid var(--gold);
+  background: var(--bg-1); color: var(--gold);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .25);
+}
+.trial-opt-petname { font-size: 13px; font-weight: 600; text-align: center; }
+
+/* —— 图鉴未解锁 ——
+   本章「遇见记录」里还没遇到过的精灵:选它打一场就能点亮图鉴,故单独描边 + 角标提醒。
+   金色沿用金币/角标的强调色(--gold),与常态卡片一眼可分;只在**未解锁**时加 ——
+   反过来给已解锁的加金边会让整页都在发光,等于没有提醒。 */
+.trial-opt-box.is-locked {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold), var(--shadow-sm);
+}
+.trial-locked {
+  display: inline-block; margin-left: 4px; padding: 0 5px;
+  border-radius: 999px; border: 1px solid var(--gold);
+  background: rgb(245 185 66 / .12); color: var(--gold);
+  font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap;
+  vertical-align: 1px;
+}
+.trial-opp-pet.is-locked { color: var(--gold); }
+.trial-opp-pet.is-locked .trial-opp-img { filter: drop-shadow(0 0 3px rgb(245 185 66 / .55)); }
+.trial-opt-reward { display: flex; align-items: baseline; gap: 6px; justify-content: center; }
+.trial-opt-kind { font-size: 12px; }
+.trial-opt-name { font-size: 15px; font-variant-numeric: tabular-nums; }
+.trial-opt-meta {
+  display: flex; gap: 10px; font-size: 12px; color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.trial-opt-cost { color: var(--gold); }
+/* 抽取池:5 个 id(1 特性 + 4 技能)换行平铺,查不到名字的按 id 展示 */
+.trial-opt-pool {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 100%; border-top: 1px dashed var(--line); padding-top: 6px;
+}
+.trial-opt-ids { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.trial-id { max-width: 140px; }
+.trial-id-feat { border-color: var(--accent); }
+/* 当前抽到的那条:池里其它 id 是「重掷可能出的」,它是「已经拿到的」,必须分得开 */
+.trial-id-cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* 已抽过的:重掷不会再出,压暗 + 删除线,和「还有可能」的区别要一眼看出 */
+.trial-id-used { opacity: .45; text-decoration: line-through; }
+/* 换事件:整只精灵一起换,放在方框外并铺满宽度,视觉上独立于卡片内容 */
+.trial-opt-swap {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-2); color: var(--gold);
+  padding: 4px 10px; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.trial-opt-slot { font-size: 11px; }
+
+/* —— 商店 —— */
+/* 单独一套类名:商店卡片原先也用 .trial-grid,但那个类在本文件末尾被精灵网格
+   覆盖成 76px 一列(同名类后者生效),商店卡被挤成竖条。故拆开,各用各的。 */
+.trial-shop {
+  display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.trial-card {
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); padding: 10px; display: flex; flex-direction: column; gap: 4px;
+  box-shadow: var(--shadow-sm);
+}
+.trial-card-bought { opacity: .55; }
+.trial-card-t { font-size: 12px; color: var(--fg-dim); }
+.trial-card-id {
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.trial-card-meta {
+  display: flex; gap: 8px; font-size: 12px; color: var(--fg-dim); flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* —— 操作流水 —— */
+.trial-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.trial-log-item {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  padding: 5px 2px; border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.trial-log-item:last-child { border-bottom: none; }
+.trial-log-ts {
+  font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; flex: none;
+  min-width: 4.5em;
+}
+.trial-log-kind { font-weight: 600; flex: none; }
+.trial-log-win, .trial-log-settle { color: var(--green, var(--accent)); }
+.trial-log-lose { color: var(--red); }
+.trial-log-boss { color: var(--red); }
+.trial-log-shop, .trial-log-reward { color: var(--accent); }
+.trial-log-refresh { color: var(--gold); }
+
+/* —— 档案 —— */
+.trial-pets { display: flex; gap: 10px; flex-wrap: wrap; }
+.trial-pet-mini {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  width: 76px; font-size: 12px;
+}
+.trial-pet-mini-img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+.trial-pet-mini-n {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 各系通关原先是 18 个格子的 grid,已换成徽章星盘(见 .sigil-* 与
+   ElementWheel.jsx)—— 圆形比格子更能看出「还差哪一片」,且全通时能闭合
+   成一整个环。旧格子样式一并删除,不留死代码。 */
+
+@media (max-width: 640px) {
+  .trial-pet-img { width: 52px; height: 52px; }
+  .trial-skills { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  /* 窄屏放不下三列 260px,降一档让卡片仍能并排(抽取池会换行,但不会挤成竖条) */
+  .trial-opts { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+}
+
+/* —— 遇见记录:三章各一张精灵图,遇到过的置灰 —— */
+
+/* 章头大图(官方冒险日志封面)与见闻录文案(gen_trial_official.py 写入 trial.json) */
+.trial-banner {
+  width: 100%; max-height: 220px; object-fit: cover;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); box-shadow: var(--shadow-sm);
+}
+.trial-intro {
+  margin: 8px 2px 0; font-size: 13px; line-height: 1.65; color: var(--fg-dim);
+}
+
+/* 章头:名字 + 进度条 + 百分比 */
+.trial-enc-head {
+  display: flex; align-items: center; gap: 10px;
+  margin: 10px 0 4px; font-size: 13px;
+}
+.trial-enc-bar {
+  flex: 1; height: 6px; border-radius: 3px;
+  background: var(--bg-3); overflow: hidden; min-width: 80px;
+}
+.trial-enc-bar > i {
+  display: block; height: 100%;
+  background: var(--accent); border-radius: 3px;
+  transition: width .25s ease;
+}
+
+/* 「清空本章」按钮的样式已随功能删除(清空不可能生效,见 api_trial.go 的说明)。 */
+
+/* 刷新按钮 */
+.trial-enc-refresh {
+  flex-shrink: 0; padding: 2px 10px; font-size: 12px;
+}
+.trial-enc-refresh:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 特性只有 id(名字表未接入),用边框色区分天生/获得,免得一串数字分不清哪来的 */
+.trial-feat-innate { border-color: var(--accent); }
+.trial-feat-gained { opacity: .85; }
+/* 名字来自 wiki「精灵 → 特性」表桥接:虚线边框 + 尾标 ——
+   按精灵反查出来的,不像官方表那样有 id 校验,故弱化提示。 */
+.trial-feat-wiki { border-style: dashed; color: var(--fg-dim); }
+.trial-enc-err { color: var(--danger); font-size: 12px; margin: 2px 0 6px; }
+
+/* 精灵网格:自适应列宽,头像下挂名字 */
+.trial-grid {
+  display: grid; gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+}
+.trial-grid-item {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 6px 4px; border-radius: var(--radius);
+  border: 1px solid transparent; cursor: help;
+  transition: opacity .15s ease, filter .15s ease;
+}
+.trial-grid-item:hover { background: var(--bg-2); border-color: var(--line); }
+.trial-grid-img { width: 44px; height: 44px; }
+.trial-grid-name {
+  font-size: 11px; line-height: 1.3; text-align: center;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 已遇见 → 置灰压暗。
+   与 wiki 的高亮相反:这里是「待办清单」语义,还差哪些没刷到要一眼看见,
+   故未遇见的保持原色、已遇见的压暗。用 filter 而非只降 opacity,
+   避免彩色头像在半透明下与深色背景糊成一片。 */
+.trial-grid-item.is-seen { opacity: .38; filter: grayscale(1); }
+.trial-grid-item.is-seen:hover { opacity: .7; filter: grayscale(.5); }
+
+/* —— 徽章星盘:18 系通关进度(ElementWheel.jsx)——
+   一块暗底的黄铜仪器:金色刻线作盘缘,18 盏元素灯环列其上,每通关系点亮一盏;
+   全通时相邻灯之间的「封印链」闭合成环、中央印记燃起金光。
+
+   盘面**始终是深色**,在亮色主题下也不翻白 —— 它是「一块仪表」而非「一块卡片」,
+   深色盘面才能让元素色的光晕显出来(浅底上发光等于没有发光)。
+   故刻线统一用金色/白色的低透明度固定值,不引用 --line(那个变量在亮色下
+   会变浅,在深色盘面上直接消失)。 */
+
+.sigil-wrap { max-width: 460px; margin: 0 auto; }
+
+.sigil { display: block; width: 100%; height: auto; }
+
+/* 盘缘:两道同心细线,像刻度盘的边 */
+.sigil-rim { fill: none; stroke: rgba(245, 185, 66, .20); stroke-width: 1; }
+.sigil-rim-soft { stroke: rgba(245, 185, 66, .09); }
+
+/* 18 边形底链:暗到几乎看不见,只作结构骨架 —— 亮段才是主角 */
+.sigil-poly { fill: none; stroke: rgba(255, 255, 255, .055); stroke-width: 1; }
+
+/* 封印链亮段:相邻两系都满才亮。用 dash 从零画出,载入时逐段点亮 ——
+   这是整块盘最"贵"的一笔,18 段依次描出比一次性显示有仪式感得多。
+   段长约 51px(2·148·sin10°),dasharray 取 60 略长以确保完全覆盖。 */
+.sigil-link {
+  fill: none; stroke: var(--gold); stroke-width: 2.2; stroke-linecap: round;
+  filter: drop-shadow(0 0 5px rgba(245, 185, 66, .5));
+  stroke-dasharray: 60; stroke-dashoffset: 60;
+  animation: sigil-draw .5s cubic-bezier(.4, 0, .2, 1) forwards;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes sigil-draw { to { stroke-dashoffset: 0; } }
+
+/* 进度弧带:内圈那一环。已通的段用该系颜色,未通的只留暗槽 */
+.sigil-arc-slot { fill: none; stroke: rgba(255, 255, 255, .045); }
+.sigil-arc {
+  fill: none; stroke-linecap: butt;
+  transition: filter .18s ease;
+  animation: sigil-fade .5s ease backwards;
+  animation-delay: var(--d, 0ms);
+}
+/* hot:悬停时该系的弧发光。与节点、刻度、系名联动 ——
+   同一个系的四样东西(弧/刻度/节点/名字)一起响应,视线才连得起来;
+   只放大节点的话,得来回找哪段弧是它的。 */
+.sigil-arc.hot { filter: drop-shadow(0 0 7px var(--c)); }
+
+/* 难度刻度:每系 3 枚菱形,由内到外。未通的只留空框,通了填元素色 */
+.sigil-tick {
+  stroke: rgba(255, 255, 255, .16); stroke-width: 1;
+  animation: sigil-fade .4s ease backwards;
+  animation-delay: var(--d, 0ms);
+}
+.sigil-tick.on { stroke: none; }
+.sigil-tick.hot { filter: drop-shadow(0 0 5px var(--c)); }
+
+/* 系名:未通是暗的,全通后转成该系颜色并加粗 —— 与节点的光呼应 */
+.sigil-label {
+  fill: var(--fg-dim); font-size: 13px; font-weight: 400;
+  text-anchor: middle; dominant-baseline: middle;
+  transition: fill .18s ease;
+  animation: sigil-fade .45s ease backwards;
+  animation-delay: var(--d, 0ms);
+}
+.sigil-label.full { fill: var(--c); font-weight: 700; }
+.sigil-label.hot { fill: var(--c); font-weight: 700; }
+/* 主题系(本页徽章所属的系):常驻金色描边。
+   用 paint-order 把描边画在填充之下 —— 否则描边会吃掉字的笔画,小字号下糊成一团。 */
+.sigil-label.theme {
+  fill: var(--gold); font-weight: 700;
+  stroke: rgb(10 13 18 / .85); stroke-width: 2.6px; paint-order: stroke fill;
+}
+
+/* 加冕金环:主题系专属,**与通关状态无关** ——
+   「这是当前徽章」是页面主题,不是进度,不该跟着进度亮灭。
+   虚线缓慢旋转,像表盘上的指针基准位,静态时也在暗示"这一格是基准"。 */
+.sigil-crown {
+  fill: none; stroke: var(--gold); stroke-width: 1.6;
+  stroke-dasharray: 5 4; opacity: .75;
+  transform-box: fill-box; transform-origin: center;
+  animation: sigil-spin 60s linear infinite reverse;
+}
+.sigil-node.theme .sigil-crown { opacity: .95; stroke-width: 1.9; }
+
+/* 中心印记的系图标 */
+.sigil-core-ic { pointer-events: none; }
+
+/* 节点 */
+.sigil-node { cursor: pointer; outline: none; }
+/* 内层承载缩放与入场:外层 g 的 SVG transform 属性负责定位,
+   CSS transform 若加在外层会整个覆盖它(节点会全飞到左上角),故必须分层。 */
+.sigil-node-in {
+  transform-box: fill-box; transform-origin: center;
+  transition: transform .18s cubic-bezier(.34, 1.4, .64, 1);
+  animation: sigil-pop .55s cubic-bezier(.2, .9, .3, 1.25) backwards;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes sigil-pop {
+  from { opacity: 0; transform: scale(.5); }
+  to { opacity: 1; transform: scale(1); }
+}
+.sigil-node.on .sigil-node-in,
+.sigil-node:focus-visible .sigil-node-in { transform: scale(1.18); }
+
+.sigil-node-bg { fill: #1a2029; }
+.sigil-node-ring {
+  fill: none; stroke: rgba(255, 255, 255, .13); stroke-width: 1.4;
+  transition: stroke-width .18s ease;
+}
+/* 全通的环加粗并换成元素色 —— 环是"灯罩",亮起来才有灯的质感 */
+.sigil-node.full .sigil-node-ring { stroke-width: 2; }
+.sigil-node.on .sigil-node-ring { stroke-width: 2.6; }
+
+/* 未通关的暗纱:图标仍可见(认得出是哪个系),但明显没点着 */
+.sigil-node-dim { fill: rgba(10, 13, 18, .62); }
+.sigil-node.on .sigil-node-dim { fill: rgba(10, 13, 18, .3); }
+
+/* 光晕两层:外层大而淡、内层小而浓,叠出真实的发散感。
+   呼吸幅度刻意很小(.10→.16)—— 18 个点一起大幅闪动会晃眼,
+   这里要的是"还活着"的暗示,不是霓虹灯。 */
+.sigil-halo { opacity: .10; }
+.sigil-halo-2 { opacity: .13; }
+.sigil-node.full .sigil-halo {
+  animation: sigil-breathe 4.5s ease-in-out infinite;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes sigil-breathe {
+  0%, 100% { opacity: .10; }
+  50% { opacity: .17; }
+}
+.sigil-node.full.on .sigil-halo { opacity: .3; animation: none; }
+
+.sigil-node-ic { pointer-events: none; }
+/* 透明热区:比可见节点大一圈,触屏上也点得中 */
+.sigil-hit { fill: transparent; }
+.sigil-node:focus-visible .sigil-hit { stroke: var(--accent); stroke-width: 2; }
+
+/* 中心印记 */
+/* 中心三段纵向排布:系图标(-32..-6)/ 进度 / 系名(+27)。
+   字号比原先小一号 —— 上方多了 26px 的系图标,再保持 27px 会顶出 R_CORE=44 的圆。 */
+.sigil-core-num {
+  font-family: var(--font-num); font-size: 24px; font-weight: 700;
+  fill: var(--fg); text-anchor: middle; dominant-baseline: middle;
+}
+.sigil-core-den { font-size: 14px; fill: var(--fg-dim); }
+.sigil-core-sub {
+  font-size: 11.5px; fill: var(--fg-dim);
+  text-anchor: middle; dominant-baseline: middle; letter-spacing: .04em;
+}
+.sigil-core-bg { fill: #151b26; stroke: rgba(245, 185, 66, .18); stroke-width: 1; }
+.sigil-core-fill { opacity: .16; }
+.sigil-core-glow {
+  fill: none; stroke: var(--gold); stroke-width: 1.4;
+  animation: sigil-core-pulse 3.6s ease-in-out infinite;
+}
+@keyframes sigil-core-pulse {
+  0%, 100% { opacity: .3; }
+  50% { opacity: .62; }
+}
+/* 全通:中央数字转金,盘缘一并提亮 —— 18 盏灯都亮了,盛这道光的盘也该亮。
+   这是唯一的"全服公告"式表达,故除了数字还要有一处大范围的响应,
+   否则全通的成就感只挤在中间一小块里。 */
+.sigil-done .sigil-core-num { fill: var(--gold); }
+.sigil-done .sigil-core-sub { fill: #e8c477; }
+.sigil-done .sigil-rim { stroke: rgba(245, 185, 66, .42); }
+.sigil-done .sigil-rim-soft { stroke: rgba(245, 185, 66, .16); }
+
+/* 全通的旋转光芒:36 道细线,90 秒转一圈。
+   慢到几乎察觉不到 —— 它不该抢戏,只是让盘面"在转"这件事被余光捕捉到。 */
+.sigil-rays line { stroke: rgba(245, 185, 66, .13); stroke-width: 1; }
+.sigil-rays {
+  transform-box: fill-box; transform-origin: center;
+  animation: sigil-spin 90s linear infinite;
+}
+@keyframes sigil-spin { to { transform: rotate(360deg); } }
+
+@keyframes sigil-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 图例:说明 3 枚菱形与"全通"的含义。放在盘外 ——
+   盘内 18 个方位都已占满,塞说明会破坏对称。 */
+.sigil-legend {
+  display: flex; gap: 16px; justify-content: center; flex-wrap: wrap;
+  margin-top: 10px; font-size: 12px; color: var(--fg-dim);
+}
+.sigil-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sigil-lg-tick {
+  width: 7px; height: 7px; transform: rotate(45deg);
+  border: 1px solid rgba(255, 255, 255, .22); border-radius: 1px;
+}
+.sigil-lg-tick.on { background: var(--gold); border-color: var(--gold); }
+.sigil-lg-node {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 1.5px solid var(--gold);
+  box-shadow: 0 0 6px rgb(245 185 66 / .55);
+}
+/* 加冕的示例:金色虚线圆环,与盘上主题系那圈一致 */
+.sigil-lg-crown {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 1.5px dashed var(--gold); opacity: .9;
+}
+
+/* 窄屏:字号按盘面等比缩了,系名在很小的屏上会糊成一圈 ——
+   藏掉文字,靠图标和 hover 时的原生 tooltip 认系(节点上挂了 <title>)。 */
+@media (max-width: 520px) {
+  .sigil-label { display: none; }
+  .sigil-legend { gap: 12px; font-size: 11px; }
+}
+
+/* 关掉全部动效:静态盘面信息一毫不丢(颜色/填充/链段都靠 fill 与 stroke,
+   与动画无关),只是不再有入场、呼吸与旋转。 */
+@media (prefers-reduced-motion: reduce) {
+  .sigil-link, .sigil-arc, .sigil-tick, .sigil-label,
+  .sigil-node-in, .sigil-node.full .sigil-halo,
+  .sigil-rays, .sigil-core-glow {
+    animation: none !important;
+  }
+  .sigil-link { stroke-dashoffset: 0; }
+  .sigil-node-in { transform: none; transition: none; }
+}

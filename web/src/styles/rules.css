@@ -1,0 +1,198 @@
+/* —— 体重/声音区间规则编辑器(事件页与大地图共用)——
+   全部走既有设计令牌(--bg-2/--bg-3/--line/--radius 等),不引入新色板,
+   让它在两个侧栏里都像是本来就在那儿的东西。 */
+
+.rrule-list { display: flex; flex-direction: column; gap: 8px; }
+
+/* 单条规则卡:三段(头部 / 区间条 / 底部)。
+   .off 只降饱和与透明度,**不隐藏** —— 停用的规则还得看得见才谈得上「再打开」。 */
+.rrule {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 9px 9px;
+  background: var(--bg-2); border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+.rrule:hover { border-color: var(--line); }
+.rrule.off { opacity: .48; }
+.rrule.off:hover { opacity: .7; }
+
+/* —— 头部:色点 + 名称 + 启停 + 删除 —— */
+.rrule-head { display: flex; align-items: center; gap: 6px; }
+.rrule-swatch {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .22); cursor: pointer; padding: 0;
+  transition: transform .12s var(--ease-out), box-shadow .12s var(--ease-out);
+}
+.rrule-swatch:hover { transform: scale(1.18); box-shadow: 0 0 0 3px rgba(255, 255, 255, .08); }
+.rrule-swatch:active { transform: scale(.96); }
+
+/* 名称输入:撑满剩余宽度,去掉 .input 的全宽内边距让卡片更紧凑。
+   placeholder 显示区间本身 —— 没起名的规则也有个说得清的名字。 */
+.rrule-label {
+  flex: 1; min-width: 0; width: auto;
+  padding: 3px 7px; font-size: 12px; background: transparent; border-color: transparent;
+}
+.rrule-label:hover { border-color: var(--line); }
+.rrule-label:focus { background: var(--bg-2); }
+
+/* 迷你按钮:启停(✓)与删除(×)同款 20px 方格,与侧栏其它小开关(.map-collect-btn)对齐。
+   删除默认低对比,hover 才转红 —— 避免一屏好几个红叉的压迫感。 */
+.rrule-mini {
+  flex: none; width: 20px; height: 20px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; line-height: 1;
+  /* 关闭态:中性灰(见 base.css 的 --sw-off-* 注释),与 .on 的蓝拉开色相距离 */
+  color: var(--sw-off-fg);
+  background: var(--sw-off-bg); border: 1px solid var(--sw-off-line); border-radius: 6px;
+  cursor: pointer; transition: all .12s var(--ease-out);
+}
+/* hover 改中性:原写 --accent,与 .rrule-mini.on 撞色(只差一层 0.14 的底色),
+   取消勾选后鼠标悬停时看不出已关。主色留给选中态专属,理据见 panel.css 的
+   .toggle:hover 注释。同样包进 @media(hover:hover) 防触摸设备粘滞。 */
+@media (hover: hover) {
+  .rrule-mini:hover { border-color: var(--sw-off-line-hi); color: var(--sw-off-fg-hi); background: var(--sw-off-bg-hi); }
+  /* 选中 + 悬停:保住主色(与 .toggle.on:hover 同口径) */
+  .rrule-mini.on:hover { border-color: var(--accent); color: var(--accent); }
+}
+.rrule-mini.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.rrule-mini.danger:hover { border-color: var(--red); color: var(--red); background: rgba(248, 81, 73, .1); }
+
+/* —— 双滑块:整条是维度取值域,高亮段是当前区间,两端可拖 ——
+   上一版这里只能看不能拖,改区间得去数字框填,是交互上最别扭的一处。 */
+.rslider { position: relative; flex: 1; min-width: 0; height: 16px; }
+.rslider-track {
+  position: absolute; left: 0; right: 0; top: 6px; height: 4px;
+  border-radius: 2px; background: var(--bg-3);
+}
+.rslider-fill {
+  position: absolute; top: 6px; height: 4px; border-radius: 2px;
+  /* 一点内发光:深色底图上的纯色细条容易显得干瘪 */
+  box-shadow: 0 0 6px -1px currentColor;
+  pointer-events: none;
+}
+/* —— 变焦刻度(见 utils/rules.js 的 rangeScale)——
+   奖牌窗口只占取值域的 4%,按比例铺在轨道上只有几像素,故轨道被分段放大:
+   两个重点区各占 35%,中间段压扁。下面是这件事的**可视化** ——
+   不画出来的话,用户只会觉得「拖动不准」,而不会知道刻度是故意不均匀的。 */
+.rslider-zone {
+  position: absolute; top: 5px; height: 6px; border-radius: 3px;
+  /* 比轨道(4px)高出一档、并朝前景方向混一档:两个主题下都是「比轨道更跳」 */
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg-3));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05);
+  pointer-events: none; /* 纯装饰,别挡住滑块 */
+}
+/* 奖牌边界刻度:同时是磁吸点。取前景色半透明 —— 无论压在轨道上还是压在
+   规则色的填充上,两个主题下都看得见。 */
+.rslider-tick {
+  position: absolute; top: 3px; width: 1px; height: 10px; margin-left: -.5px;
+  background: var(--fg); opacity: .32;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.rslider:hover .rslider-tick { opacity: .6; }
+
+/* 两个 range 完全重叠:容器设 pointer-events:none,只给 thumb 设 auto ——
+   否则上层 input 的轨道会整片盖住下层,另一个端点永远拖不动。 */
+.rslider-input {
+  position: absolute; inset: 0; width: 100%; height: 16px; margin: 0;
+  -webkit-appearance: none; appearance: none; background: transparent;
+  pointer-events: none;
+}
+/* 重合时由 sliderTop() 决定哪个在上(见 utils/rules.js),保证两端都够得着 */
+.rslider-input.top { z-index: 2; }
+.rslider-input:focus { outline: none; }
+.rslider-input::-webkit-slider-thumb {
+  -webkit-appearance: none; pointer-events: auto;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--fg); border: 1px solid var(--bg-1);
+  cursor: grab; box-shadow: var(--shadow-sm);
+  transition: transform .1s var(--ease-out);
+}
+.rslider-input::-webkit-slider-thumb:hover { transform: scale(1.15); }
+.rslider-input:active::-webkit-slider-thumb { cursor: grabbing; }
+.rslider-input::-moz-range-thumb {
+  pointer-events: auto;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--fg); border: 1px solid var(--bg-1);
+  cursor: grab; box-shadow: var(--shadow-sm);
+}
+/* 键盘可达:原生 range 支持方向键,给个聚焦环 */
+.rslider-input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 整套方案:一行 chip,点一下替换全部规则 */
+.rrule-schemes { display: flex; flex-wrap: wrap; gap: 5px; }
+.rrule-schemes .chip { font-size: 11px; padding: 2px 8px; }
+
+/* 预设选择区:按维度分组的常用档位 */
+.rrule-presets {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 7px 8px; border: 1px dashed var(--line); border-radius: var(--radius);
+}
+.rrule-preset-group { display: flex; flex-direction: column; gap: 4px; }
+.rrule-preset-group > .muted { font-size: 11px; }
+.rrule-preset-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+}
+/* 滑块行:维度标签(可点切换)+ 滑块 */
+.rrule-slide { display: flex; align-items: center; gap: 6px; }
+.rrule-dim {
+  flex: none; font-size: 11px; color: var(--fg-dim); cursor: pointer;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--bg-3); border: 1px solid transparent;
+  font-family: inherit;
+}
+.rrule-dim:hover { border-color: var(--accent); color: var(--accent); }
+
+/* —— 头部里的读数与命中数 ——
+   区间读数是拖动的即时反馈;命中数是「这条筛出了几只」,两者都随操作变化,
+   故都用等宽数字 —— 否则位数变化时整行会左右跳动。 */
+.rrule-val {
+  flex: none; font-size: 11px;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+.rrule-n {
+  flex: none; min-width: 18px; text-align: right; font-size: 11px;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* 底部操作:添加 / 恢复默认 */
+.rrule-actions { display: flex; gap: 6px; }
+.rrule-actions .btn { flex: 1; }
+
+.rrule-empty { font-size: 12px; line-height: 1.5; }
+
+/* —— 事件页:命中规则的彩色标签 ——
+   贴在事件行的数值旁,说明「这条是因为命中了哪条规则才亮的」。
+   色条取规则色,与地图描边同色 —— 同一条规则在两个页面长得一样,才认得出是同一条。 */
+.rule-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; }
+.rule-tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px;
+  background: var(--bg-3); border: 1px solid var(--line); color: var(--fg);
+  white-space: nowrap;
+}
+.rule-tag-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  /* 颜色由行内 style 给(取自规则本身),这里只定形状 */
+  background: var(--accent);
+}
+
+/* 来源筛选行:工具条下一行,与事件列表之间。
+   用 button 而非 span(可键盘聚焦、有 pressed 态),故补一条字体继承 ——
+   button 默认不继承 font-family,不补的话这行的字会和别处不一样。 */
+.event-srcs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.event-srcs .small { font-size: 12px; }
+button.chip { font-family: inherit; }
+
+/* —— 事件页:来源标签(捕捉/孵蛋/赠送获得/获得)——
+   比普通文字稍暗一档,不与「命中规则」的彩色标签抢注意力:
+   来源只是背景信息,高亮才是要点。 */
+.event-src {
+  flex: none; padding: 0 6px; border-radius: 999px;
+  font-size: 11px; line-height: 16px;
+  background: var(--bg-3); border: 1px solid var(--line-soft); color: var(--fg-dim);
+  white-space: nowrap;
+}

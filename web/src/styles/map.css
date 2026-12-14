@@ -1,0 +1,1022 @@
+/* ── 实时地图页(无工具栏:地图占满整页) ── */
+/* 地图页占满 .content 剩余高度:纯 flex 逐层撑满(不用百分比高度,避免 flex 项高度对百分比
+   子元素不算「确定高度」导致塌陷)。仅地图页把 .content 变 flex 列(:has 作用域,不影响他页)。 */
+/* 地图页不受 .content 的阅读栏宽限制(见 shell.css):地图是「看范围」的东西,
+   多一屏可见面积就少划一次,居中留白对它只有坏处。 */
+.content:has(.map-page) { display: flex; flex-direction: column; max-width: none; }
+.map-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* 图层抽屉盖在地图上(所有宽度统一,对齐手机端):地图独占整行,抽屉 fixed 滑入/滑出。 */
+.map-layout { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr; }
+/* 图层栏 = 全宽度侧滑抽屉:fixed 盖在 .map-vp 之上(z-index --z-drawer);折叠态 transform 滑出屏幕左缘。
+   必须用 .map-filters(而非 .filters)限定:宠物列表等普通页面桌面仍是常驻左列,仅移动端进抽屉
+   (见 panel.css 的 media query)。视觉样式同 panel.css 的移动端抽屉,另加桌面已有的毛玻璃与渐变标题。 */
+.map-filters {
+  /* 组标题的吸顶位置 = 标题栏高度。两者必须绑成同一个变量:
+     不等的话,组标题要么压住标题栏,要么刚打开就「跳」一下
+     (sticky 阈值与其自然位置不等,一滚动就瞬间位移)。 */
+  --map-bar-h: 46px;
+  position: fixed; top: 0; left: 0; bottom: 0; width: min(86vw, 360px);
+  max-height: none; margin: 0; z-index: var(--z-drawer); border-radius: 0;
+  border: none; border-right: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(6px) saturate(1.2);
+  overflow-y: auto; padding: 0 14px 14px;
+  /* 组间距改由组标题的 padding-top 提供(见下),故这里必须归零:
+     用 gap 的话,标题吸顶时上方那条间隙是「空隙」,滚动的内容会从缝里穿过去。 */
+  row-gap: 0;
+  transform: translateX(-100%); transition: transform .32s cubic-bezier(.32, .72, 0, 1);
+}
+.map-filters:not(.collapsed) { transform: none; }
+/* 抽屉滑出时内容逐组淡入上浮(stagger),与整体位移叠加出层次;收起时随抽屉滑走,不播动画。
+   用 nth-child 而非 nth-of-type:后者数的是同类型(div)兄弟,条件渲染的组(跑图路线
+   只在部分场景有)一缺席,后面几组的序号就整体错位、延迟全乱。 */
+@keyframes map-filters-in {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+.map-filters:not(.collapsed) > div { animation: map-filters-in .34s ease-out both; }
+.map-filters:not(.collapsed) > div:nth-child(2) { animation-delay: .04s; }
+.map-filters:not(.collapsed) > div:nth-child(3) { animation-delay: .08s; }
+.map-filters:not(.collapsed) > div:nth-child(4) { animation-delay: .12s; }
+.map-filters:not(.collapsed) > div:nth-child(5) { animation-delay: .16s; }
+.map-filters:not(.collapsed) > div:nth-child(6) { animation-delay: .2s; }
+/* 组标题吸顶:侧栏展开后能滚很长(40 多个分区 + 20 条路线),滚到中间时上面几组的
+   名字早没了,分不清当前这段是「收集进度」还是「野生宠物」。
+   sticky 的粘附范围天然是父元素 .filter-group 的盒子,故滚出本组后标题自动被
+   下一组的顶掉,不必 JS 参与。
+   组间距做进标题的 padding-top(而不是外层 gap):吸顶时那 14px 也在标题的不透明
+   背景里,滚动内容不会从缝里穿过去。用负 margin 去吃掉外层 gap 也能达到同样效果,
+   但负 margin 会改变元素在包含块内的静态位置,而 sticky 的位移要按包含块钳制 ——
+   各浏览器对「静态位置已在包含块之外」的处理不一致,不值得赌。 */
+.map-filters .filter-group > label {
+  position: sticky; top: var(--map-bar-h); z-index: var(--z-base);
+  margin: 0; padding: 14px 0 6px;
+  background: var(--bg-1);
+  font-size: 12px; font-weight: 600;
+}
+/* 组内的二级小标题(「地图图标」组里的「此刻可采」):比组标题更轻,用一条渐隐细线
+   把同组内两小块分开。刻意不另起一组 —— 分成两组会被当成两个无关功能,而它们
+   只是同一批采集物的两种画法(候选点 vs 此刻真刷着的),摆在一组里才对比得出来。 */
+.map-sub-label {
+  display: flex; align-items: center; gap: 8px;
+  margin: 5px 0 0; font-size: 11px; letter-spacing: .04em;
+  color: var(--fg-dim); text-transform: uppercase;
+}
+.map-sub-label::after {
+  content: ''; flex: 1; height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+/* 抽屉是定高 flex 列(top:0;bottom:0)而内容往往远超一屏,故**所有直接子项都要
+   flex: none**:flex-shrink 默认 1,会把它们压向内容高度 —— 标题栏就是这样从 46px
+   被压到 33px(图标按钮的高度)的,于是组标题吸顶的 46px 与标题栏底边之间露出
+   13px 的缝,滚动内容从缝里穿过去。组的 min-height:auto 能兜住大部分情况,
+   但兜不住「有个高度是设定值、内容比它矮」的那一个,故显式关掉收缩。 */
+.map-filters > * { flex: none; }
+/* 标题栏吸顶(渐变底边);长面板滚动时始终可见。
+   高度钉在 --map-bar-h 上(不用 padding 撑):组标题要吸在它正下方,高度必须是个确定值。 */
+.map-filters .filters-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  position: sticky; top: 0; z-index: var(--z-base); background: var(--bg-1);
+  height: var(--map-bar-h); padding: 0; margin-bottom: 0;
+  border-bottom: 1px solid transparent;
+  background-image: linear-gradient(90deg, transparent, var(--line) 12%, var(--line) 88%, transparent);
+  background-size: 100% 1px; background-position: bottom; background-repeat: no-repeat;
+}
+.map-filters .filters-title {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-weight: 700; font-size: 15px;
+  background: linear-gradient(90deg, var(--accent), #8b5cf6);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+/* 标题用渐变文字(color: transparent + background-clip),而图标是 stroke=currentColor
+   的 SVG,会跟着一起透明 —— 故这里把颜色显式补回来(原来靠 -webkit-text-fill-color
+   让 emoji 保住原色,换 SVG 后那招不适用了)。 */
+.map-filters .filters-title-ic { color: var(--accent); filter: drop-shadow(0 0 4px rgba(76, 141, 255, .4)); }
+/* 抽屉遮罩:盖住地图,点它关抽屉。独立兄弟节点(非 .map-filters 后代),单独类不与宠物列表共用。 */
+.map-filters-backdrop {
+  display: block; position: fixed; inset: 0; z-index: var(--z-scrim); background: rgba(0, 0, 0, .45);
+  opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease;
+}
+.map-filters-backdrop.show { opacity: 1; visibility: visible; }
+/* ✕ 关抽屉按钮的 hover 动效(基础样式由 base.css 全局 .icon-btn 提供) */
+.map-sidebar-close:hover { transform: rotate(90deg); }
+/* 视口:地图软件式窗口,内部地图层可平移缩放;flex:1 填满剩余高度。
+   z-index 必须显式给(哪怕只是 0):建立层叠上下文,把整幅地图连同其浮层钉在低层。
+   否则它与顶栏同级(<header> 在 <main> 之前,同级时 DOM 后者胜),地图内的资料卡会
+   连顶栏带二级菜单一起盖住 —— 这是「二级菜单跑到下层区域」的根因。 */
+.map-vp {
+  position: relative;
+  z-index: var(--z-vp);
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  touch-action: none;         /* 自行处理平移/捏合,禁用浏览器默认手势 */
+  cursor: grab;
+  box-shadow: var(--shadow), inset 0 0 0 1px rgba(255, 255, 255, .03), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+.map-vp:active { cursor: grabbing; }
+/* 地图层用 transform 平移(合成器/GPU 操作,不触发布局);提升为独立合成层,底图+层图+标记
+   作为一张纹理整体平移,消除底图与层图移动先后。缩放仍改 width/height(全分辨率栅格化,不模糊)。 */
+.map-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.map-base { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+/* 高清底图叠加层:同一张地图的 2 倍分辨率素材,只覆盖大陆与近海(远海透明),
+   故叠在标准底图之上而非替换它(见 internal/gamedata/map.go 的 MapImageHD)。
+   必须绝对定位铺满 —— 标准底图走普通流,两层都走普通流会上下堆叠、整张地图错位;
+   不吃指针事件,手势要能穿透到底下的 .map-vp 做平移/捏合。 */
+.map-base-hd { position: absolute; left: 0; top: 0; pointer-events: none; }
+/* 洞穴/地下层切片:叠加在底图上对应地理位置(透明处透出底图)。 */
+.map-layer { position: absolute; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+/* 涂地(已扫过的区域):淡填充 + 细描边两层,都铺满底图、CSS 拉到底图尺寸,压在标记之下,
+   不吃指针事件(点它要能拖地图)。
+   底图是彩虹似的彩绘图(沙、草、水、紫蘑菇林、金枫林),任何单一色的半透明填充总会在某个
+   地区糊掉,故靠**轮廓**认边界——轮廓与底色无关。
+   填充用 canvas 位图(一格 8m,浓度见 usePaint 的 FILL_RGBA):放大后被插值柔化,正好把方格
+   化开,反正是淡淡一层,糊不糊看不出来。 */
+.map-paint {
+  position: absolute; left: 0; top: 0;
+  pointer-events: none;
+}
+/* 描边用 SVG:位图描边一放大就成毛边,矢量则由浏览器按当前缩放重新栅格化,放到最大都是干净的
+   细线;non-scaling-stroke 让线宽恒为屏幕上的 1.2px,不随地图缩放变粗变细。 */
+.map-paint-edge {
+  position: absolute; left: 0; top: 0;
+  pointer-events: none; overflow: visible;
+}
+.map-paint-edge path {
+  fill: none;
+  stroke: rgba(237, 233, 254, .95);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+/* 图层栏里涂地那行的色块:照着地图上的样子来——淡紫底 + 一圈亮边(野生宠物那几行是描边圆点)。 */
+.map-paint-swatch {
+  flex: none; width: 14px; height: 14px; border-radius: 3px;
+  background: rgba(168, 85, 247, .36); border: 2px solid rgba(237, 233, 254, .9);
+  box-sizing: border-box;
+}
+.map-layer-btn.on .map-paint-swatch { opacity: 1; }
+/* 方向箭头:恒定屏幕尺寸,随朝向旋转,不随地图缩放。位置同样只用 transform(逐帧写入,见 MapPage)。
+   呼吸式脉冲:配合位置外推的平滑感,玩家在场感更强。 */
+/* z-index 必须显式给:原先只靠 DOM 顺序,被资料卡(--z-bar 30)盖住。
+   箭头是「我在哪」的常驻指示,须优先于临时资料卡 —— 故用 --z-ctrl 而非 --z-tip。 */
+.map-arrow { position: absolute; left: 0; top: 0; z-index: var(--z-ctrl); pointer-events: none; will-change: transform; }
+/* 箭头本体:静态投影。刻意**不参与动画** —— 理由见下方 ::before。 */
+.map-arrow svg { display: block; position: relative; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+/* 呼吸光晕:伪元素 + radial-gradient,只动 opacity 与 transform: scale。
+
+   原实现是动画 filter 的 drop-shadow(模糊半径 4px → 9px),而**filter 每帧变化会强制重绘**:
+   跟随模式下地图与箭头本就在逐帧平移(transform),再叠一个每帧重算的 filter,压力叠加,
+   负载高时掉帧 —— 表现就是箭头抽搐。
+
+   改成 opacity + transform 后走 GPU 合成,不触发重绘与重排,与逐帧平移互不干扰。
+   filter 只在 svg 上做静态投影,尺寸/朝向不变时算一次即可缓存。
+
+   视觉上略有差异:原来是沿箭头形状的模糊扩散,现在是圆形径向渐变 —— 箭头本身只有 30px,
+   这个尺度下几乎看不出。颜色取 --red(#f85149) 的分量形式。 */
+.map-arrow::before {
+  content: ''; position: absolute; inset: -50%; z-index: -1;
+  background: radial-gradient(circle, rgba(248, 81, 73, .75) 0%, rgba(248, 81, 73, 0) 70%);
+  animation: map-arrow-pulse 2.6s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+@keyframes map-arrow-pulse {
+  0%, 100% { opacity: .45; transform: scale(.85); }
+  50%      { opacity: .85; transform: scale(1.15); }
+}
+
+/* 对战图标:悬在玩家头顶(箭头上方),进战时显示、结算后消失。
+   位置由 useMapEngine 的 applyFrame 逐帧同步(与箭头同一个 transform,但不带 rotate)。
+
+   ⚠️ 外层**不能**写 transform 动画:applyFrame 用 inline style 设 transform 定位,
+   而 CSS animation 在运行期间会覆盖 inline style —— 图标会直接飘到地图左上角。
+   故外层只动 opacity,位移/旋转全交给内层 svg 与两个伪元素。 */
+.map-battle {
+  position: absolute; left: 0; top: 0;
+  z-index: var(--z-ctrl); pointer-events: none;
+  /* 抬到箭头上方:箭头 30px、中心对齐,上移约 24px 才刚好在尖端正上方 */
+  margin-top: -24px;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center;
+  /* 径向渐变做出一点体积感,纯色圆片在花花绿绿的地图底图上不够跳 */
+  background: radial-gradient(circle at 50% 42%, #ff7a6b 0%, var(--red, #f85149) 72%);
+  /* 外阴影压出层次、内描边保证在深色底图上也看得清轮廓 */
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .55), inset 0 0 0 1.5px rgba(255, 255, 255, .9);
+  color: #fff; /* lucide 用 currentColor,剑身取白 */
+  animation: map-battle-in .22s ease-out;
+  will-change: transform;
+}
+.map-battle[hidden] { display: none; }
+
+/* 双剑**交击**:两把剑沿交叉点往复摆动,模拟连续劈砍。
+   刻意不匀速 —— 劈下去快(12%/32%)、回弹慢,才有力道感;
+   匀速摆动看着像钟摆,不像打架。70% 后收势停顿,留一个呼吸再进下一轮。 */
+.map-battle svg {
+  display: block; position: relative; z-index: 1;
+  transform-origin: 50% 50%;
+  animation: map-battle-clash 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.map-battle::before,
+.map-battle::after {
+  content: ''; position: absolute; border-radius: 50%;
+  pointer-events: none;
+}
+/* 内圈光晕:与挥砍**同周期同相位**,劈中的瞬间爆亮 ——
+   光晕若各走各的,会显得图标在「自己闪」而不是「被砍亮」。 */
+.map-battle::before {
+  inset: -45%;
+  background: radial-gradient(circle, rgba(248, 81, 73, .95) 0%, rgba(248, 81, 73, 0) 70%);
+  animation: map-battle-glow 1.4s ease-out infinite;
+  will-change: opacity, transform;
+}
+/* 外圈涟漪:周期取挥砍的一半,故一轮两次劈砍各带出一圈,
+   远处小比例下也能一眼看见有东西在动 */
+.map-battle::after {
+  inset: 0;
+  border: 2px solid rgba(255, 122, 107, .9);
+  animation: map-battle-ring .7s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes map-battle-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes map-battle-clash {
+  0%   { transform: rotate(-9deg) scale(1);    }
+  12%  { transform: rotate(7deg)  scale(1.18); }  /* 第一次劈中 */
+  22%  { transform: rotate(-5deg) scale(1.06); }  /* 回弹 */
+  32%  { transform: rotate(9deg)  scale(1.16); }  /* 第二次劈中 */
+  44%  { transform: rotate(-3deg) scale(1.04); }
+  56%  { transform: rotate(6deg)  scale(1.12); }  /* 余势 */
+  70%, 100% { transform: rotate(0deg) scale(1); } /* 收势、停顿 */
+}
+@keyframes map-battle-glow {
+  0%        { opacity: .35; transform: scale(.85); }
+  12%       { opacity: 1;   transform: scale(1.35); } /* 与劈中同步:爆亮 */
+  22%       { opacity: .55; transform: scale(1);    }
+  32%       { opacity: .95; transform: scale(1.3);  }
+  44%       { opacity: .5;  transform: scale(1);    }
+  56%       { opacity: .8;  transform: scale(1.2);  }
+  70%, 100% { opacity: .35; transform: scale(.85);  }
+}
+@keyframes map-battle-ring {
+  0%   { transform: scale(.65); opacity: .9; }
+  100% { transform: scale(2.1); opacity: 0;  }
+}
+
+/* 尊重系统的「减少动态效果」:交击/光晕/涟漪全部停掉,只留静态图标 */
+@media (prefers-reduced-motion: reduce) {
+  .map-battle,
+  .map-battle svg,
+  .map-battle::before,
+  .map-battle::after { animation: none; }
+  .map-battle::before { opacity: .75; }
+  .map-battle::after { display: none; }
+}
+/* 控制组(图层侧栏/放大/缩小/回中)浮在视口右上角。
+   z-index 必须显式给:原先只靠 DOM 顺序,被资料卡(--z-bar 30)盖住,点不到缩放/图层按钮。
+   常驻控件优先于临时气泡,故 --z-ctrl(20) 高于 --z-tip。 */
+.map-ctrl { position: absolute; right: 10px; top: 10px; z-index: var(--z-ctrl);
+  display: flex; flex-direction: column; gap: 6px;
+  animation: map-ctrl-in .35s ease-out; }
+@keyframes map-ctrl-in { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+.map-btn {
+  width: 38px; height: 38px; border-radius: 10px;
+  /* 底保留 --bar-bg 磨砂(浮在地图上需要透出底图),但边框与字走中性灰,
+     与 .on 的蓝是色相级差别 —— 见 base.css 的 --sw-off-* 注释。 */
+  background: var(--bar-bg); backdrop-filter: blur(6px);
+  border: 1px solid var(--sw-off-line); color: var(--sw-off-fg);
+  font-size: 18px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: transform .18s ease, border-color .18s ease, color .18s ease, background-color .18s ease, box-shadow .18s ease;
+}
+/* hover 改中性:原先这条与 .map-btn.on **完全相同**(同为 accent 边/字 +
+   0.14 淡蓝底),于是「取消后鼠标还停着」时外观与开着 100% 一致,
+   是本次「看不出是否关闭」最严重的一处。
+   主色只留给选中态,hover 改用中性提亮 + --bar-hover(与顶栏按钮同口径)。
+   包进 @media(hover:hover):触摸设备 :hover 会粘住,详见 panel.css 的注释。 */
+@media (hover: hover) {
+  .map-btn:hover {
+    border-color: var(--sw-off-line-hi); color: var(--sw-off-fg-hi);
+    background: var(--bar-hover);
+    transform: translateY(-1px);
+    /* 阴影也去掉蓝色 —— 它原是 rgba(76,141,255,.25) 的一圈蓝光,
+       悬停在已关闭的按钮上就是一圈蓝晕,同样会被读成"还开着"。 */
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .3);
+  }
+  /* 选中 + 悬停:保住主色(与 .toggle.on:hover 同口径) */
+  .map-btn.on:hover {
+    color: var(--accent); border-color: var(--accent);
+    background: rgba(var(--c-accent-rgb), .22);
+  }
+}
+.map-btn:active { transform: translateY(0) scale(.94); }
+.map-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(76, 141, 255, .14); }
+.map-btn:disabled { opacity: .4; cursor: default; }
+.map-btn:disabled:hover { transform: none; border-color: var(--line); color: var(--fg-dim); background: var(--bar-bg); box-shadow: none; }
+/* 右上角控制组里的 ☰(图层侧栏开关):所有宽度开/关图层抽屉 */
+.map-layers-toggle { display: flex; }
+/* 高清底图开关:控制组里唯一的中文文字按钮(其余是 ＋/－/◎/⧉ 这类单个符号),
+   字号要收到 13px 才放得下两个字 —— 容器固定 38×38,见 .map-btn。 */
+.map-btn-hd { font-size: 13px; letter-spacing: .5px; }
+
+/* POI 标记(炼金釜/魔力之源/…):在 .map-world 内按底图归一化坐标定位,尺寸恒定不随缩放变大,
+   故用 translate(-50%,-50%) 把图标中心对准锚点。
+   解包图标**不是方的**(魔力之源 54×66、庇护所 62×58…),故只定高、宽度按原始比例自适应
+   (width:auto + height 固定);写死等宽高会把竖长的图标横向拉伸。 */
+.map-poi {
+  position: absolute; width: auto; height: 26px;
+  transform: translate(-50%, -50%);
+  user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+}
+/* 收集模式下「已确认还在」的可收集点(星星/零件):描一圈金色,与尚未走到过的候选点区分开。 */
+.map-poi.sure { filter: drop-shadow(0 0 3px var(--c-star)) drop-shadow(0 0 6px var(--c-star)); }
+
+/* 实时采集物(此刻真刷着的那几个)。与 .map-poi 同源同形,但**加一圈亮边把它抬出来**:
+   图标是背包物品图,没有这圈亮边就和底图上的贴图混在一起了。
+   (它从前还要与 POI 图层的候选点区分,而候选点现已不画,见 usePois 的 kinds。)
+   采完即撤、不留灰点(见 useGathers.js),故不需要 .sure 那类状态样式。 */
+.map-gather {
+  position: absolute; display: flex; align-items: center; justify-content: center;
+  transform: translate(-50%, -50%);
+  user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55))
+    drop-shadow(0 0 3px var(--c-star)) drop-shadow(0 0 6px rgba(255, 215, 120, .75));
+}
+.map-gather img { width: auto; height: 30px; display: block; }
+/* 最后一道兜底圆点:品种没有图标资产时后端已退回图层标记(见 useMapEngine 的 GatherLayer),
+   真走到这里(连图层标记都没 embed)也别留空白,免得图上有个说不出是什么的洞。 */
+.map-gather-dot {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--c-star); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85);
+}
+/* 图层面板里的色块(与标记同一套视觉:金色描边的圆点) */
+.map-gather-swatch {
+  flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--c-star); box-shadow: 0 0 0 2px rgba(255, 215, 120, .55);
+}
+/* 图层开关下方的一行说明 */
+.map-gather-hint { font-size: 12px; line-height: 1.5; padding: 0 2px; opacity: .8; }
+/* 野生宠物标记:圆形头像 + 类别描边,**无底色**。描边色由 JS 按命中图层算
+   (见 useWildPets 的 wildRing):主描边 = 最稀有的那层,次一层再加一圈 box-shadow
+   外环——组合数太多,不走 CSS 类。头像本身用 .map-wild-face 的 radial-gradient
+   羽化边缘,让它真正融入底图,而不是浮在实心底色圆盘上。 */
+.map-wild {
+  position: absolute; width: 30px; height: 30px;
+  transform: translate(-50%, -50%);
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; overflow: hidden;
+  border: 2px solid var(--line); font-size: 16px; line-height: 1;
+  user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6));
+  /* 桌面 hover 看悬浮说明,点一下弹资料卡(见 .map-wild-tip):pointer 提示可点。
+     带 transition:点中/移开时的放大与提亮是平滑渐变,而不是瞬跳(瞬跳看起来像闪一下)。 */
+  cursor: pointer;
+  transition: transform .18s ease, filter .18s ease;
+}
+/* 悬停或点中时放大一点并提亮描边,进一步确认指到了哪一只(标记只有 30px,挨得近时有用)。 */
+.map-wild:hover, .map-wild.tip { transform: translate(-50%, -50%) scale(1.15); filter: drop-shadow(0 0 4px rgba(255, 255, 255, .5)); }
+/* 头像四周羽化:径向遮罩让边缘渐隐,融入底图而不是硬切一个圆。
+   中心 60% 保持全不透明(主体要看清),外圈 40% 渐变到透明。
+   稀有度靠**外圈描边/光环**区分,故只羽化头像图片本身,边框保持清晰——
+   若连边框一起羽化,异色/炫彩与普通宠在小尺寸下就分不出来了。
+
+   注意:羽化要能看出效果,前提是**头像背后不能有实心底色**(此前 .map-wild /
+   .map-nest 都有 background: var(--bg-1))——否则边缘是渐隐到那块底色上,
+   看起来仍是一整块不透明的圆片,而不是渐隐进底图。 */
+.map-wild-face {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  /* 边缘羽化:中心 60% 保持全实,往外渐变到**圆周处 alpha .5**(半透),
+     让头像边缘化进底图而不是硬生生一个圆片。终点保留 .5 而非 transparent:
+     全透会让边缘彻底消失、头像显得发虚且不成型,半透既透出地形又留得住轮廓。
+     改这个值记得同步 pipGeom 的 SIZES.featherEdge(画中画是同一套视觉的
+     canvas 平行实现,见 pipDraw.featheredAvatar)。
+
+     **closest-side 不能省**:radial-gradient(circle) 默认按 farthest-corner 定尺寸,
+     而头像是正方形 —— 渐变 100% 会落到**角上**(距中心 1.414×半径),可见圆边只在
+     0.707 处,半透明那一段大半落在被 border-radius 裁掉的角里。实测圆周处只剩
+     alpha .83,羽化几乎看不出来(而 canvas 版是精确的 .5,两条链还会不一致)。
+     加 closest-side 后渐变终点正好落在内切圆上,实测圆周 alpha .49。
+     护栏:web/scripts/verify-pip-canvas.mjs 的「DOM 头像边缘」段逐像素判这两条。 */
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 60%, rgba(0, 0, 0, .5) 100%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 60%, rgba(0, 0, 0, .5) 100%);
+}
+.map-wild-face-fallback { font-size: 16px; line-height: 1; }
+
+/* —— 异色/炫彩稀有标记:放大头像 + 渐变旋转光环 + 发光脉动 + 角标徽章 ——
+   这两种是全场最稀有的类别,普通野生宠 22px、普通稀有 30px,异色/炫彩放大到 40px,
+   再套一圈沿边缘旋转的渐变光环(conic-gradient 遮罩出细环)与呼吸式发光,一眼跳出来。
+   光环用 ::before 做旋转环(在 .rare-halo 上),主体仍保持圆形裁切。 */
+.map-wild.rare {
+  width: 40px; height: 40px;
+  border-width: 0; /* 去掉默认细描边,改由光环承接主色 */
+  background: transparent;
+  overflow: visible; /* 光环与角标徽章都要出框,不能裁 */
+  animation: map-wild-rare-breathe 2.4s ease-in-out infinite;
+}
+.map-wild.rare .map-wild-face {
+  width: 100%; height: 100%;
+  border-radius: 50%;
+  overflow: hidden; /* 头像自身裁圆:下面 img 用 scale 放大裁掉资源留白后,靠这里裁回圆形 */
+  border: none;
+}
+/* 头像本体放大,裁掉游戏资源 PNG 四周自带的透明留白——object-fit:cover 只裁尺寸不裁透明区,
+   故宠物主体在圆圈里偏小。scale 1.3 把主体撑满内圆,再被 .map-wild-face 的 overflow 裁圆。 */
+.map-wild.rare .map-wild-face img {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  transform: scale(1.3);
+  transform-origin: center;
+}
+/* 旋转光环:叠在头像外缘、沿边缘旋转的渐变细环,取主描边色(由 JS 的 p.style.borderColor 已
+   作用在 .map-wild 上,这里读 currentColor 兜底金色)。用两个伪类叠出「亮-暗」流动感。
+   inset -2px 让环带中心落在头像外缘外一点,厚度 3px,包住已放满的头像(头像 scale 放大后
+   主体贴边,环若还紧贴内缘会与头像叠在一起、显脏);头像与环之间隔出约 1px 空隙,视觉
+   上「饱满头像 + 清晰外框」,不再「圈大像小」。 */
+.map-wild-rare-halo {
+  position: absolute; inset: -3px; border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 40%, var(--c-star) 50%, #fff 55%, transparent 65% 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1px));
+  animation: map-wild-rare-spin 3s linear infinite;
+  opacity: .9;
+  mix-blend-mode: screen;
+}
+/* 第二道反向光环,制造交错的流光感。 */
+.map-wild.rare .map-wild-rare-halo {
+  box-shadow: 0 0 12px 2px rgba(255, 213, 74, .55), 0 0 24px 4px rgba(255, 213, 74, .25);
+}
+.map-wild-rare-halo::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 180deg, transparent 0 55%, rgba(255, 255, 255, .85) 65%, transparent 75% 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1px));
+  animation: map-wild-rare-spin 2.2s linear infinite reverse;
+}
+
+/* 角标徽章:不再把图标硬贴头像右上角,而是做一个带底色圆盘 + 描边 + 光晕的徽章,
+   悬浮在头像右上方(略出框),图标居中留白,精致不遮脸。 */
+.map-wild-mark {
+  position: absolute; top: -4px; right: -4px;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 35% 30%, var(--c-portal), var(--c-portal-d) 70%);
+  border: 1.5px solid var(--c-portal-l);
+  box-shadow: 0 0 6px rgba(201, 182, 255, .9), 0 1px 3px rgba(0, 0, 0, .6);
+  pointer-events: none;
+}
+.map-wild-mark img { width: 10px; height: 10px; object-fit: contain; filter: drop-shadow(0 0 2px rgba(255,255,255,.6)); }
+.map-wild-mark-shiny {
+  background: radial-gradient(circle at 35% 30%, var(--c-portal), var(--c-portal-d) 70%);
+  border-color: var(--c-portal-l);
+  box-shadow: 0 0 6px rgba(201, 182, 255, .9), 0 1px 3px rgba(0, 0, 0, .6);
+}
+.map-wild-mark-colorful {
+  background: radial-gradient(circle at 35% 30%, var(--c-flower-d), var(--c-flower-dd) 70%);
+  border-color: #ffb6e0;
+  box-shadow: 0 0 6px rgba(255, 182, 224, .9), 0 1px 3px rgba(0, 0, 0, .6);
+}
+.map-wild-mark-shinyColorful {
+  background: conic-gradient(from 210deg, var(--c-portal), var(--c-shiny), var(--c-flower-d), var(--c-flower), var(--c-portal));
+  border-color: #fff;
+  box-shadow: 0 0 7px rgba(255, 255, 255, .9), 0 1px 3px rgba(0, 0, 0, .6);
+}
+
+/* 稀有标记的呼吸发光 + 光环旋转。 */
+@keyframes map-wild-rare-breathe {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(255, 213, 74, .45)); }
+  50% { filter: drop-shadow(0 0 10px rgba(255, 213, 74, .8)); }
+}
+@keyframes map-wild-rare-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+/* 已离开 AOI:位置只是最后所见,压暗以示不可信。 */
+.map-wild.stale { opacity: .4; filter: grayscale(.6); }
+/* 管理员注入的稀有精灵:轻微闪烁提示其可撤销;区别于真实野生宠。 */
+@keyframes map-wild-inject-pulse {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(255, 215, 0, .6)); }
+  50% { filter: drop-shadow(0 0 6px rgba(255, 215, 0, .9)); }
+}
+.map-wild.inject { animation: map-wild-inject-pulse 1.8s ease-in-out infinite; }
+
+/* 「全部野生」图层的普通野生宠:尺寸缩小(22px vs 稀有 30px)、压暗降饱和,不抢稀有层视觉;
+   不放大提亮、不可点资料卡——普通宠满地都是,只作「周围有什么」的概览,细节一律不给。
+   pointer 退回 default,让点它等于点地图(拖动/关资料卡)。仍保留 data-id 以便调试。 */
+.map-wild-all {
+  width: 22px; height: 22px;
+  opacity: .55; filter: grayscale(.4);
+  cursor: default;
+}
+.map-wild-all:hover { transform: translate(-50%, -50%); filter: grayscale(.4); }
+.map-wild-all.stale { opacity: .25; }
+
+/* 野生宠物资料卡:点一下标记弹出(触屏没有 hover 时的等价物),悬在该标记正上方。
+   内容比悬浮那行全:名称/Lv、标签、体重/嗓音、坐标;pointer-events:none 免得挡住
+   下面标记的点击。按标记中心点定位,整体上移「自身高度 + 12px」。
+   层级用 --z-tip(轻量气泡)而非原来的 --z-bar(30):它是临时信息,须让位于常驻的
+   缩放/图层按钮与玩家箭头。原先那档与顶栏同级、且本元素在 <main> 内(DOM 在 <header>
+   之后),导致连顶栏带二级菜单一起盖住 —— 即「二级菜单跑到下层」的现象。 */
+.map-wild-tip {
+  position: absolute; z-index: var(--z-tip);
+  transform: translate(-50%, calc(-100% - 12px));
+  pointer-events: none; user-select: none; white-space: nowrap;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--bg-2); color: var(--fg);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  font-size: 12px; line-height: 1.5;
+  /* 入场动画:资料卡由 `tip &&` 条件渲染直接挂载/卸载,不加动画会「啪」地
+     弹出/消失,看起来像个方形框闪一下。淡入 + 从原位置轻微上移收拢,
+     进出都有过渡,而不是瞬间跳变。 */
+  animation: map-wild-tip-in .16s ease-out;
+  transform-origin: bottom center;
+}
+@keyframes map-wild-tip-in {
+  from { opacity: 0; transform: translate(-50%, calc(-100% - 8px)) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%, calc(-100% - 12px)) scale(1); }
+}
+.map-wild-tip .twn { font-weight: 600; }
+.map-wild-tip .twt { color: var(--fg-dim); }
+.map-wild-tip .twr { color: var(--fg-dim); }
+.map-wild-tip .twc { color: var(--fg-dim); opacity: .8; }
+/* 距离行:玩家↔宠物直线距离(米)。比坐标行亮一档,是点资料卡时最关心的信息。 */
+.map-wild-tip .twd { color: var(--fg); opacity: .9; }
+.map-wild-tip .tws { color: var(--red); }
+/* 悬浮面板里的炫彩色卡:比角标圆盘内的 14×8 大得多(280×154 原始比例的 1/2),点开即可看清配色
+   (点它弹放大预览)。
+   GlassChip 容器与角标同款定位要求——span 默认 inline 时宽高不生效、子层 absolute inset:0
+   会相对最近的定位祖先铺满整个悬浮面板,故必须 position:relative + display:block + overflow:hidden;
+   i/img 子层也要显式 absolute + inset:0,否则 inline 空元素塌成 0×0,色卡渲染空白。 */
+.map-wild-tip .map-wild-tip-chip {
+  position: relative; display: block; overflow: hidden;
+  width: 140px; height: 77px;
+  margin-top: 3px;
+  /* 资料卡整体是 pointer-events:none(免得挡住下面标记的点击),卡内要点的色卡
+     显式放开,卡片其余部分仍可穿透,原意不变。 */
+  pointer-events: auto; cursor: zoom-in;
+}
+.map-wild-tip .map-wild-tip-chip > i, .map-wild-tip .map-wild-tip-chip > img {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%;
+}
+.map-wild-tip .map-wild-tip-chip > img { object-fit: cover; }
+
+/* 图层侧栏里野生宠物那几行:没有图标,用一个同色小圆点代表标记描边色(色值同样来自 JS)。 */
+.map-wild-swatch {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--line); background: var(--bg-1);
+}
+.map-wild-btn:not(.on) .map-wild-swatch { opacity: .45; }
+/* 稀有宠提醒按钮的铃铛:与图层色点同一行高对齐;关闭态随按钮灰掉。 */
+.map-notify-ic { display: block; flex: none; }
+
+.map-notify-btn:not(.on) .map-notify-ic { opacity: .45; }
+/* 「仅双牌时提醒」子开关:缩进表示从属提醒开关;禁用(提醒关时)变灰不可点。 */
+.map-notify-dual-row { padding-left: 20px; }
+.map-notify-dual-btn { font-size: 13px; opacity: 1; }
+.map-notify-dual-btn:disabled { opacity: .4; cursor: not-allowed; }
+.map-notify-dual-btn .map-collect-ic { width: 14px; flex: none; color: var(--accent); font-size: 12px; }
+
+/* 奖牌筛选:按钮展开/收起整组滑块;滑块是单值阈值,范围=奖牌边界~极端(只严不宽)。 */
+.map-medal-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; margin-top: 2px; padding: 6px 10px;
+  border-radius: 10px; background: none; border: 1px dashed var(--line);
+  color: var(--fg-dim); font-size: 13px; line-height: 1; cursor: pointer; text-align: left;
+  transition: border-color .18s ease, color .18s ease, background-color .18s ease;
+}
+.map-medal-toggle:hover { border-color: var(--accent); color: var(--fg); background: rgba(76, 141, 255, .08); }
+/* 展开箭头:展开时 ▾ 朝下(0°),收起时朝右(-90°);旋转过渡,不闪烁换字符 */
+.map-medal-toggle .muted { transition: transform .22s ease; display: inline-block; }
+.map-medal-toggle[aria-expanded="true"] .muted { transform: rotate(0deg); }
+.map-medal-toggle:not([aria-expanded="true"]) .muted { transform: rotate(-90deg); }
+/* 「跑图路线」折叠按钮的计数:数字保持水平,只让箭头旋转,避免数字跟着转出按钮。 */
+.map-route-count {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--fg-dim); font-variant-numeric: tabular-nums;
+}
+/* inline-flex:里面装的是 SVG 箭头(i 本身只是给它一个可旋转的壳) */
+.map-route-count i { font-style: normal; color: var(--fg); display: inline-flex; }
+/* 路线组头:折叠按钮 + 右侧一键全开/全关 */
+.map-routes-head { display: flex; align-items: center; gap: 6px; }
+.map-routes-head .map-medal-toggle { flex: 1; min-width: 0; }
+.map-routes-all { display: inline-flex; gap: 4px; flex: none; }
+.map-routes-all button {
+  padding: 2px 8px; font-size: 11px; line-height: 1.5;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: transparent; color: var(--fg-dim); cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.map-routes-all button:hover { background: rgba(127, 127, 127, .12); color: var(--fg); }
+.map-medal-row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 13px;
+  animation: map-medal-row-in .25s ease-out; }
+@keyframes map-medal-row-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.map-medal-row .map-layer-name { flex: none; }
+/* 行首筛选开关(复用收集按钮样式,缩窄以适配行布局);关掉该项后滑块置灰 */
+.map-medal-row .map-collect-btn { width: 24px; }
+.map-medal-range:disabled { opacity: .3; cursor: default; }
+.map-medal-val {
+  flex: none; min-width: 42px; text-align: right;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; color: var(--fg);
+}
+.map-medal-range {
+  flex: 1; min-width: 0; height: 14px;
+  -webkit-appearance: none; appearance: none;
+  background: transparent; cursor: pointer; margin: 0;
+}
+.map-medal-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--line));
+}
+.map-medal-range::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px;
+  border-radius: 50%; background: var(--accent); border: 2px solid #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.map-medal-range::-webkit-slider-thumb:hover { transform: scale(1.25); box-shadow: 0 0 0 4px rgba(76, 141, 255, .22); }
+.map-medal-range::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--line)); }
+.map-medal-range::-moz-range-thumb {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); border: 2px solid #fff;
+}
+/* 双牌行:奖牌筛选的「元筛选」,没有自己的阈值滑块——要求同一只宠同时命中 ≥2 张奖牌判定
+   (体重族+嗓音族各一,上限就是 2,见 useWildPets 的 wildShown)。金橙高亮与 4 条单值滑块
+   区分,✧ 为组合徽标。 */
+.map-medal-dual {
+  margin-top: 5px; padding: 5px 10px;
+  border-radius: 10px; background: rgba(255, 193, 7, .06);
+  border: 1px dashed rgba(255, 193, 7, .3);
+}
+.map-medal-dual .map-layer-name { color: var(--fg); }
+.map-medal-dual .map-collect-btn { width: 24px; }
+.map-medal-dual-ic {
+  flex: none; width: 14px; height: 14px; display: block;
+  color: var(--c-medal);
+  /* SVG 不吃 text-shadow,改用 drop-shadow 做同样的辉光 */
+  filter: drop-shadow(0 0 5px rgba(var(--c-medal-rgb), .55));
+}
+/* 双牌子滑块行:缩进 + 更小字号,金橙淡底延续双牌组的视觉归属。与上面 4 条单牌滑块
+   视觉区分(单牌用默认底色 + accent 轨道),让用户一眼看出"这是双牌专用阈值"。 */
+.map-medal-dual-sub {
+  margin: 2px 0 2px 24px; padding: 3px 10px 3px 8px;
+  border-radius: 8px; background: rgba(255, 193, 7, .03);
+  font-size: 12px; opacity: .92;
+}
+.map-medal-dual-sub .map-wild-swatch { width: 9px; height: 9px; }
+.map-medal-dual-sub .map-medal-val { color: var(--c-medal); opacity: .85; }
+/* 双牌轨道用金橙,与单牌的 accent 蓝区分;滑块拇指也金橙。 */
+.map-medal-dual-range { accent-color: var(--c-medal); }
+.map-medal-dual-range::-webkit-slider-thumb {
+  background: var(--c-medal); border-color: rgba(255, 193, 7, .4);
+}
+.map-medal-dual-range::-moz-range-thumb {
+  background: var(--c-medal); border-color: rgba(255, 193, 7, .4);
+}
+.map-medal-dual-sub:has(input:disabled) { opacity: .4; }
+
+/* 图层开关(左侧栏内):整行一个,图标 + 名称 + 点数;可收集图层的行右侧再挂一个收集模式小开关。
+   图标同样只定高不定宽(见上)。 */
+.map-layer-row { display: flex; align-items: stretch; gap: 6px; }
+.map-layer-row .map-layer-btn { flex: 1; min-width: 0; }
+.map-layer-btn {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line);
+  color: var(--fg-dim); font-size: 13px; line-height: 1; cursor: pointer; text-align: left;
+  transition: transform .16s ease, border-color .16s ease, color .16s ease, background-color .16s ease, box-shadow .16s ease;
+}
+.map-layer-btn:hover {
+  border-color: var(--accent); color: var(--fg);
+  background: linear-gradient(90deg, rgba(76, 141, 255, .12), var(--bg-2) 60%);
+  transform: translateX(2px);
+}
+.map-layer-btn:active { transform: translateX(2px) scale(.985); }
+/* 收集模式小开关:开 = 隐藏该图层已收集的点(无文字,悬停给 title 提示);图层关闭时禁用。 */
+.map-collect-btn {
+  flex: none; width: 32px; display: flex; align-items: center; justify-content: center;
+  border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line);
+  color: var(--fg-dim); font-size: 14px; cursor: pointer;
+  transition: transform .16s ease, border-color .16s ease, color .16s ease, background-color .16s ease;
+}
+.map-collect-btn:hover:not(:disabled) { border-color: var(--accent); transform: scale(1.08); }
+.map-collect-btn:not(.on) { opacity: .45; }
+.map-collect-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(76, 141, 255, .12); opacity: 1; }
+.map-collect-btn:disabled { opacity: .2; cursor: default; }
+.map-layer-btn img { width: auto; height: 22px; display: block; flex: none; transition: filter .2s ease, opacity .2s ease; }
+.map-layer-name { flex: 1; }
+.map-layer-btn.on { color: var(--fg); border-color: var(--accent); box-shadow: inset 0 0 0 1px rgba(76, 141, 255, .25); }
+.map-layer-btn:not(.on) img { filter: grayscale(1); opacity: .45; } /* 关闭态:图标灰掉 */
+/* 点数徽章:右侧 muted 改成圆角小块,与开关态配色呼应(在 .map-layer-btn 内的 span.muted) */
+.map-layer-btn > .muted {
+  flex: none; min-width: 22px; text-align: center;
+  padding: 2px 6px; border-radius: 999px;
+  background: var(--bg-3); color: var(--fg-dim);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px;
+  transition: background-color .2s ease, color .2s ease;
+}
+.map-layer-btn.on > .muted { background: rgba(76, 141, 255, .22); color: var(--accent); }
+
+/* 窄屏:图层栏收进侧滑抽屉(同宠物列表的筛选),地图占满整宽。 */
+@media (max-width: 760px) {
+  .map-layout { grid-template-columns: 1fr; }
+}
+
+/* 「等待位置数据」空状态:配合地图整页布局,给一个柔和的渐入与轻微呼吸。 */
+.map-page > .map-layout > .empty {
+  animation: map-empty-in .4s ease-out, map-empty-breathe 2.8s ease-in-out .4s infinite;
+}
+@keyframes map-empty-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes map-empty-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
+
+.map-nomap {
+  max-width: 760px; margin: 0 auto; padding: 40px 20px; text-align: center;
+  background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px;
+  animation: map-nomap-in .35s ease-out;
+}
+@keyframes map-nomap-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
+.map-nomap-name { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+.map-coords { margin-top: 14px; font-family: ui-monospace, monospace; font-size: 15px; color: var(--fg); }
+
+/* ---- 家园小窝图层(见 useHomeNests.js)---- */
+/* 与野生宠物标记同一套定位方式:尺寸恒定,故 left/top 定锚点 + translate(-50%,-50%) 居中。
+   住了宠物的窝可点(开宠物详情),空窝只是个虚线圈、不可点。
+   住户头像同样**无底色**(与 .map-wild 一致),金边直接兜住羽化后的头像。 */
+.map-nest {
+  position: absolute; width: 34px; height: 34px;
+  transform: translate(-50%, -50%);
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  border: 2px solid var(--gold); overflow: visible;
+  user-select: none; -webkit-user-drag: none; cursor: pointer;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6));
+  transition: transform .18s ease, filter .18s ease, box-shadow .18s ease;
+}
+.map-nest:hover {
+  transform: translate(-50%, -50%) scale(1.18);
+  filter: drop-shadow(0 0 5px rgba(245, 185, 66, .65));
+  animation: map-nest-bob 1.6s ease-in-out infinite;
+}
+@keyframes map-nest-bob { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 185, 66, 0); } 50% { box-shadow: 0 0 0 4px rgba(245, 185, 66, .18); } }
+.map-nest img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+/* 住户头像同样羽化(与野生宠标记同一处理,参数一致)。
+   **蛋图标除外**:它只有 20px,且是「窝上有没有蛋」的标识,羽化会糊成一团,
+   必须保持清晰可辨——注意它靠 :not() 排除,不能反过来写成「给某类加」。 */
+.map-nest img:not(.map-nest-egg) {
+  /* 与 .map-wild-face 同一套羽化参数(外缘 alpha .5),改一处记得改另一处。
+     closest-side 同理不可省,理由见 .map-wild-face 的注释。 */
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 60%, rgba(0, 0, 0, .5) 100%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 60%, rgba(0, 0, 0, .5) 100%);
+}
+/* 空窝:虚线圈 + 一个「空」字。背景**半透明**——相邻两窝在地图上只隔几十像素,
+   实心底色会糊成一团黑;小一圈也是为了不抢住户的注意力。 */
+.map-nest.empty {
+  width: 26px; height: 26px;
+  border-style: dashed; border-color: var(--fg-dim);
+  background: rgba(var(--tip-bg-rgb), .35);
+  cursor: default; filter: none;
+}
+.map-nest.empty:hover { transform: translate(-50%, -50%) scale(1.15); filter: none; }
+.map-nest-empty { font-size: 11px; color: var(--fg-dim); }
+/* 窝上还没收的蛋:挂在右上角,略微出框 */
+.map-nest-egg {
+  position: absolute; right: -8px; top: -8px;
+  width: 20px !important; height: 20px !important; border-radius: 0 !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .8));
+}
+
+/* 跑图收集路线层(.map-routes):铺满底图的 SVG,压在底图之上、POI 之下;
+   不吃指针事件(点它要能拖地图)。线宽固定屏幕像素,不随缩放变粗。 */
+.map-routes {
+  position: absolute; left: 0; top: 0;
+  pointer-events: none;
+}
+.map-routes path {
+  vector-effect: non-scaling-stroke;
+  fill: none; stroke-linejoin: round; stroke-linecap: round;
+}
+.map-routes circle {
+  vector-effect: non-scaling-stroke;
+}
+/* 路线三层描边(casing):底图地形色不可控(草原绿 / 雪地白 / 沙漠黄 / 洞穴暗),
+   单靠路线色总有一段糊进背景,故给线加 casing —— 深色外圈 + 白色内圈 + 彩色线。
+   亮背景靠深色外圈勾边,暗背景靠白色内圈,任何底图上轮廓都在。
+   宽度是屏幕像素(non-scaling-stroke),不随缩放变粗。
+   改这里的宽度记得同步 pipGeom.js 的 SIZES.routeCasingDark / routeCasingLight。 */
+.map-route-casing-dark path { stroke: rgba(0, 0, 0, .5); stroke-width: 6.5; }
+.map-route-casing-light path { stroke: rgba(255, 255, 255, .85); stroke-width: 4.2; }
+.map-route-line path { stroke-width: 2.5; opacity: .95; }
+
+/* 图层侧栏「跑图路线」组:行结构与奖牌筛选行一致(✓开关 + 色点 + 名称 + 点数)。
+   名称超长(精灵球路线带传送点说明)时省略号截断,悬停看全名。 */
+.map-route-row {
+  display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+  font-size: 13px; animation: map-medal-row-in .25s ease-out;
+}
+.map-route-row .map-collect-btn { width: 24px; }
+.map-route-row .map-wild-swatch { width: 10px; height: 10px; }
+.map-route-row .map-layer-name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 换色按钮:实心色点,点击换色(自动挑与地图背景对比明显的颜色);悬停放大提示可点 */
+.map-route-row .map-route-swatch {
+  flex: none; width: 12px; height: 12px; padding: 0; border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .4); cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.map-route-row .map-route-swatch:hover {
+  transform: scale(1.35); box-shadow: 0 0 0 2px rgba(255, 255, 255, .3);
+}
+/* 关闭态:色点淡出,与野生宠物那几行的关闭态一致 */
+.map-route-row:has(.map-collect-btn:not(.on)) .map-wild-swatch { opacity: .45; }
+.map-route-row:has(.map-collect-btn:not(.on)) .map-route-swatch { opacity: .45; }
+/* 跟走模式行:✓开关 + 名称 + 状态 + 重置按钮,位于路线列表上方 */
+.map-route-follow {
+  display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+  font-size: 13px; animation: map-medal-row-in .25s ease-out;
+  background: rgba(127, 127, 127, .08); border-radius: 8px; margin: 2px 6px 4px;
+}
+.map-route-follow .map-collect-btn { width: 24px; }
+.map-route-follow .map-layer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 判定范围滑块:跟走开启时显示,拖动实时生效并持久化 */
+.map-route-range {
+  display: flex; align-items: center; gap: 8px; padding: 0 10px 4px;
+  font-size: 12px; color: var(--fg-dim);
+}
+.map-route-range .map-layer-name { flex: none; }
+.map-route-range input[type="range"] {
+  flex: 1; min-width: 0; height: 4px; cursor: pointer;
+  accent-color: var(--accent, #4da3ff);
+}
+.map-route-range .muted {
+  min-width: 34px; text-align: right;
+  font-variant-numeric: tabular-nums; color: var(--fg);
+}
+
+/* —— 画中画(PiP)——
+   ⧉ 按钮:把地图投到系统悬浮窗(见 pages/map/usePip.js)。开启态高亮,
+   不支持的浏览器由 :disabled 置灰,title 里给出原因(不静默失败)。 */
+.map-pip-toggle { font-size: 15px; }
+
+/* 画中画的 video 挂载点:1px 透明,固定在视口角落。
+   为什么不用 display:none —— 部分浏览器不解码隐藏元素,PiP 出来是黑屏;
+   为什么不放地图页内 —— .map-vp 建了自己的层叠上下文,被它困住的 video 进 PiP 后会被裁。 */
+.pip-video-host {
+  position: fixed; right: 0; bottom: 0;
+  width: 1px; height: 1px; overflow: hidden;
+  opacity: 0; pointer-events: none;
+  z-index: var(--z-base);
+}
+.pip-video { width: 1px; height: 1px; display: block; }
+
+/* 右上角图层入口按钮(主页面 .map-ctrl 内的 ☰):复用 .map-btn */
+
+/* ---- 区域收集度(ZonePanel,地图图层栏内)----
+   观感对齐孵蛋页的进度条(--accent 填充 + --bg-3 底),不新造视觉语言;
+   行高与 .map-layer-row 一致,塞在图层栏里不突兀。 */
+
+.map-zone-head {
+  /* 复用 .map-medal-toggle 的样式,这里只补总览数字的排版 */
+  gap: 8px;
+}
+
+.map-zone-total {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.map-zone-total b { font-size: 13px; color: var(--fg); font-weight: 600; }
+.map-zone-total i { font-style: normal; font-size: 12px; }
+/* 百分比:这里**不能用 .muted** —— .map-medal-toggle 内的 .muted 是展开箭头的旋转
+   目标(收起时 rotate(-90deg)),数字带上它就会跟着侧倒。故自行取 --fg-dim,
+   与 .muted 同色但不参与旋转。 */
+.map-zone-total em {
+  font-style: normal; font-size: 11px; margin-left: 4px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 总进度条(整宽,在总览行下面) */
+.map-zone-bar {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  overflow: hidden;
+  margin: 2px 0 6px;
+}
+.map-zone-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width .35s ease;
+}
+
+/* 「只看未集满」过滤行:沿用奖牌组的行结构 */
+.map-zone-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 6px;
+}
+.map-zone-filter .map-layer-name { flex: 0 0 auto; }
+.map-zone-filter .muted { margin-left: auto; font-size: 12px; }
+
+/* 长列表限高内滚(分区明细 / 路线列表)。
+   分区默认展开且动辄 40 多行,路线有 20 条 —— 全铺开会把下面的野生宠物/涂色/路线
+   推出两屏之外,侧栏高度也就变得不可预期。限到 40vh 后无论数据多少,整条侧栏
+   都差不长,配合组标题吸顶,滚到哪儿都知道自己在哪一组。
+   刻意**不加** overscroll-behavior: contain —— 那是给模态框/下拉这类「滚到头就该停」
+   的浮层用的;这里一旦加上,手指在列表上滑到底后滚动不再传递给外层抽屉,
+   用户会以为侧栏卡住了。默认的滚动链(continue)才是这里想要的:列表滚到底 → 抽屉接着滚。 */
+.map-zone-list, .map-route-list {
+  display: flex; flex-direction: column;
+  max-height: 40vh; overflow-y: auto;
+}
+.map-zone-list { gap: 4px; padding-right: 2px; }
+.map-route-list { gap: 2px; }
+
+/* 明细行:名字 / 进度数字 / 缺口 / 迷你进度条 */
+.map-zone-row { display: flex; }
+.map-zone-btn {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "name num"
+    "bar  miss";
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.map-zone-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(76, 141, 255, .08);
+}
+.map-zone-btn:disabled { cursor: default; opacity: .75; }
+
+.map-zone-name {
+  grid-area: name;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.map-zone-num {
+  grid-area: num;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.map-zone-num b { font-weight: 600; }
+.map-zone-num i { font-style: normal; }
+.map-zone-miss {
+  grid-area: miss;
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+}
+.map-zone-bar-sm {
+  grid-area: bar;
+  height: 4px;
+  margin: 0;
+}
+
+/* 已集满的区:数字转成功色,整行退到次要层级(仍可点,只是不抢眼) */
+.map-zone-row.done .map-zone-btn { border-style: dashed; }
+.map-zone-row.done .map-zone-num b { color: #3ddc97; }
+.map-zone-row.done .map-zone-miss { color: #3ddc97; }
+
+/* 单选态提示条:必须给显式出口,否则用户切进「只看这个」后不知道怎么退 */
+.map-gather-solo {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  margin: 4px 0; padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--c-star); background: rgba(255, 213, 74, .1);
+  color: var(--c-star); font-size: 13px;
+}
+.map-gather-solo button {
+  border: 0; background: none; color: inherit; cursor: pointer;
+  font: inherit; font-size: 12px; padding: 2px 4px; border-radius: 4px;
+}
+.map-gather-solo button:hover { background: rgba(127, 127, 127, .18); }

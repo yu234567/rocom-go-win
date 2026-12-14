@@ -1,0 +1,622 @@
+/* App 壳:顶栏导航(桌面)/底部 tab(移动)/内容区。 */
+
+.app { display: flex; flex-direction: column; min-height: 100%; }
+
+/* ---- 顶栏 ----
+   backdrop-filter 会创建层叠上下文:内部二级菜单等的 z-index 只在本栏内生效,
+   对外整体表现就是 --z-shell。故本栏层级必须高于内容区全部浮层,否则内部浮层会被内容区盖住。 */
+.topbar {
+  position: sticky; top: 0; z-index: var(--z-shell);
+  display: flex; align-items: center; gap: 16px;
+  padding: 10px 16px; background: var(--bar-bg); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+/* 品牌区:logo 作「头像」在上,站名缩小放在头像下面(垂直排列)。
+   它同时是截图遮罩的开关(见 App.jsx)—— 刻意**不做成按钮的样子**:
+   无边框/底色/图标,站名还带 .privacy 与昵称/UID 一起被糊掉。
+   曾拆成过独立的盾牌图标按钮 + 顶栏金色状态条,已按原设计退回;
+   这块的价值就在于「看起来不像开关」,做显著了反而失去意义。
+
+   站名按**铭牌**来排,而不是把名字塞进标题字体 —— 这是「死板」的根因:
+   原先用 var(--font-display),那是思源黑体(中文标题字体),拿它排拉丁小写
+   笔画粗细均匀、字面没有收放,八个字符平得像打印体。改用 RocoNum
+   (Bricolage Grotesque 700 的 ASCII 子集)—— 本仓库给西文数字准备的显示字体,
+   小写有字面变化与一点怪味。三条约束:
+     · 只排西文:中文标题继续走 --font-display,别把这条规则套到中文上(会变混排);
+     · 宽度要盯着:顶栏 320px 已经零余量(见下方 .brand-name 的 letter-spacing);
+     · 结构上仍必须「不像可点的东西」—— 所以没有底色/描边/图标,只有字与一道尾迹。 */
+.brand { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; font-weight: 700; line-height: 1; font-family: var(--font-display); cursor: pointer; background: none; border: none; padding: 0; transition: color .15s ease; }
+/* logo:悬停时歪一下 —— 这块是遮罩开关,得有一点「摸得到」的手感,但只有动作、
+   没有按钮外观(与上面那条约束不冲突:静止时它就是一张头像)。 */
+.brand-logo { width: 24px; height: 24px; border-radius: 50%; flex: none; transition: transform .2s cubic-bezier(.34, 1.4, .64, 1); }
+.brand:hover .brand-logo { transform: rotate(-7deg) scale(1.08); }
+/* 铭牌本体:西文显示字体、轻微收字距(压宽度用)。
+   nowrap 是必须的:名字里有个连字符,顶栏一挤浏览器就会在连字符处折成两行,
+   于是品牌块变高、顶栏跟着变高(实测过 54 → 63px)。 */
+.brand-name { position: relative; font-family: var(--font-num); font-size: 10.5px; letter-spacing: -.005em; white-space: nowrap; }
+/* 文字整体前倾 6° —— 这条是为了「不方正」:Bricolage 的小写本身偏方正,字身等高、
+   字距又紧,摞起来像一块小方碑;倾斜 6° 之后读起来是「向前跑」,与尾迹的方向一致。
+   倾斜只加在内层 .brand-word(文字)上,尾迹与扫光保持水平 —— **文字歪、底线正**
+   才有对比;整块一起歪会像被斜切了一刀。顺带一提:这里不用 font-style: italic,
+   子集里没有斜体,浏览器会做伪斜体(更假)。 */
+.brand-word { display: inline-block; transform: skewX(-6deg); color: var(--brand-warm); }
+/* 「-go」切强调色:一块铭牌两个色阶,这块才有重心 —— 通体同一个色就是「死板」本身。
+   暖色取自 logo 上那只精灵的粉,与 -go 的蓝并置,正是 logo 那对配色;
+   两者都走主题变量(亮色主题下各自换深一档),故亮底上也不会糊成一片浅色。 */
+.brand-go { color: var(--accent); }
+/* 尾迹:名字下面一道 2px 圆头渐变 —— 暖色 → 强调色 → 透明。
+   圆头 + 两端内收 1.5px 是为了不再像「一条压边的矩形下框」。
+   贴 bottom:-1px 而不用 padding:不占高度(手机端顶栏本来就紧)。
+   opacity 上过渡是为了遮罩开启时随整块一起变弱(见 html[data-privacy] 那条)。 */
+.brand-name::after {
+  content: ''; position: absolute; left: 1.5px; right: 1.5px; bottom: -1px; height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand-warm), var(--accent) 55%, transparent);
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+/* —— 扫光(这块唯一的主动效)——
+   尾迹上有一小段更亮的短线,点击遮罩开关时掠过一次(桌面端悬停、且名字清晰时也掠)。
+   由 App **重新挂载** .brand-spark(key 变)触发,而不是用 :hover / 属性选择器触发 ——
+   这是踩过的坑:鼠标停在品牌上时 :hover 持续命中,动画播完仍「挂着且已播完」,
+   再点只是切遮罩,animation-name 没变过,浏览器不会重播 —— 表现为「一直点只有遮罩有反应」。
+   方向跟着动作:解除遮罩向右(揭开),开启遮罩向左(合上,animation-direction: reverse)。
+   两条实现上的讲究:
+     · 只动 left/opacity,left 用百分比 —— 改文案/字号后数值不用同步改;
+     · 不做 fill-mode:静止态(opacity:0 / left:-8%)就是动画首帧,收尾自然消失。 */
+.brand-spark {
+  position: absolute; left: -8%; bottom: -1px; width: 7px; height: 2px;
+  border-radius: 999px; background: var(--fg); opacity: 0;
+  animation: brand-sweep var(--dur-slow) var(--ease-out);
+}
+/* 合上遮罩那次用**镜像的关键帧**,而不是 animation-direction: reverse ——
+   后者把「渐亮」也一起反过来:动画前 150ms 正好落在原关键帧的收尾(opacity≈0)上,
+   看着像「点了没反应」,再忽然从右边冒出来。镜像关键帧把「先亮起来再走」保留下来。 */
+.brand-spark.back { animation-name: brand-sweep-back; }
+@keyframes brand-sweep {
+  0%   { left: -8%;  opacity: 0; }
+  25%  { opacity: .95; }
+  100% { left: 100%; opacity: 0; }
+}
+@keyframes brand-sweep-back {
+  0%   { left: 100%; opacity: 0; }
+  25%  { opacity: .95; }
+  100% { left: -8%;  opacity: 0; }
+}
+/* 应用版本号:紧挨品牌的弱化小字,真源是仓库根 VERSION(web/vite.config.js 注入)。
+   **窄屏也显示**(原为 760px 以下 display:none):排障第一句要问的就是「你跑的是哪一版」,
+   而手机恰恰是玩家最常看的端。实测(web/scripts/verify-account-width.mjs):
+   360px 余量 101px、390px 余量 131px、760px 余量 501px —— 只有 ≤359px 的极窄屏放不下,
+   那种机型在文件末尾单独隐藏(见 @media (max-width: 359px))。 */
+/* 版本号**同时是主题入口**(点击弹菜单,见 App.jsx)。但它在视觉上必须仍然只是一个版本号,
+   故按钮的 UA 外观被逐项抹平:padding / border / background 归零,字体与行高继承。
+   ⚠️ 别给它加内边距 —— 顶栏在 360~389px 那档是**算着这个 34px 宽**的版本号排的
+   (见本文件下方那段 @media 的注释,以及 verify-account-width.mjs 的手机分支),
+   多出一点内边距就会把那档顶栏挤高。可点性只靠 cursor 与 hover 变色表达。 */
+.topbar-ver {
+  font-size: 10px; font-weight: 600; color: var(--fg-dim);
+  font-variant-numeric: tabular-nums; user-select: none;
+  padding: 0; border: none; background: none; cursor: pointer;
+  font-family: inherit; line-height: inherit;
+  -webkit-appearance: none; appearance: none;
+}
+.topbar-ver:hover { color: var(--fg); }
+
+/* ---- 主题选择菜单 ----
+   两个入口(版本号 / 主题图标)各包一层 position:relative 作锚点,面板挂在触发元素下方。
+   开合状态由 App 持有且只有一个布尔,所以**同时只会有一个面板存在** —— 这就是「两个入口同步」
+   的实现方式(不是两套状态互相同步,而是根本没有第二套状态)。
+   层级用 --z-popover:与账号下拉同级。顶栏有 backdrop-filter 会创建层叠上下文,
+   故这个值只在本栏内比较,对外恒为 --z-shell(见 base.css 的层级注释)。 */
+.ver-wrap { position: relative; display: flex; align-items: center; }
+.theme-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: var(--z-popover);
+  display: flex; flex-direction: column; gap: 7px; min-width: 208px; padding: 9px 11px;
+  background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+/* 面板只挂在**版本号**下面(顶栏左侧),故固定向右铺。
+   但锚点只解决「朝哪边铺」,不保证落在视口内 —— 版本号左边还有品牌,窄屏上仍可能探出,
+   故 ThemeMenu 里还有一次量尺 + translateX 的夹取,别把那步当成多余而删掉。 */
+.tm-row { display: flex; align-items: center; gap: 10px; }
+.tm-label { flex: none; width: 2.4em; font-size: 12px; color: var(--fg-dim); }
+.tm-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.tm-opt {
+  display: flex; align-items: center; gap: 3px; padding: 4px 8px 4px 5px;
+  font: inherit; font-size: 12px; color: var(--fg-dim); cursor: pointer;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.tm-opt:hover { background: var(--bg-3); color: var(--fg); }
+.tm-opt.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+/* 勾位恒定占位(见 ThemeMenu 的注释):宽度写死,选中与否都不改变按钮尺寸 */
+.tm-check { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
+.topnav { display: flex; gap: 4px; }
+.navlink {
+  display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius); color: var(--fg-dim);
+  transition: background .15s ease, color .15s ease;
+}
+.navlink.active { background: var(--bg-3); color: var(--fg); }
+.navlink:hover { color: var(--fg); background: var(--bg-2); }
+/* 导航项与二级菜单项的键盘焦点环:与 .btn:focus-visible 同一套(见 base.css)。
+   原先只有 :hover 样式 —— 键盘用户 Tab 到导航上看不出焦点在哪。 */
+.navlink:focus-visible, .navgroup-btn:focus-visible, .navgroup-item:focus-visible {
+  outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
+}
+/* 2 级菜单分组(「我的背包」):hover/聚焦展开下拉,任一子项激活时分组同高亮 */
+.navgroup { position: relative; }
+.navgroup-btn {
+  display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius);
+  color: var(--fg-dim); background: none; border: none; cursor: pointer; font: inherit;
+  transition: background .15s ease, color .15s ease;
+}
+.navgroup:hover .navgroup-btn, .navgroup.active .navgroup-btn { background: var(--bg-3); color: var(--fg); }
+.navgroup-arrow { display: inline-flex; align-items: center; opacity: .7; }
+/* 二级菜单(顶栏分组 hover / 键盘聚焦展开)。z-index 用 --z-popover 而非 --z-drawer:
+   它困在 .topbar 的层叠上下文(--z-shell)内,写多大对外都表现为 --z-shell,
+   用 --z-drawer 会误导人以为它能高过顶栏。只需保证它在栏内压过其它栏内元素即可。
+
+   显隐用 **visibility + opacity** 而不是 display:none,两个原因:
+   1. 可过渡 —— visibility 是离散属性,按规范在过渡区间 (0,1) 内保持 visible、到 t=1 才翻转,
+      于是鼠标从按钮斜穿到菜单(中间要跨过 top+6px 的空隙)时有 .16s 的宽限,不会一掠即收;
+   2. 键盘可达性不变 —— visibility:hidden 的元素同样不可聚焦,「菜单收起时 Tab 进不去」
+      这条性质与 display:none 完全一致,故纯靠 :focus-within 控制显隐依然成立
+      (聚焦按钮 → 菜单显形 → 之后才 Tab 得到子项)。
+   代价:菜单常驻渲染树。它是 position:absolute(不占流),隐藏时浏览器跳过绘制,无实际开销。 */
+.navgroup-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; min-width: 160px;
+  background: var(--bar-bg); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 6px; z-index: var(--z-popover); backdrop-filter: blur(10px);
+  visibility: hidden; opacity: 0; transform: translateY(-4px);
+  transition: opacity .16s ease, transform .16s ease, visibility .16s;
+}
+.navgroup:hover .navgroup-pop, .navgroup:focus-within .navgroup-pop {
+  visibility: visible; opacity: 1; transform: none;
+  /* 显形要立刻(不该等 .16s 才出来),只有「收起」才需要那段宽限 */
+  transition-delay: 0s;
+}
+.navgroup-item {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+  color: var(--fg-dim); transition: background .15s ease, color .15s ease;
+}
+.navgroup-item:hover { background: var(--bg-2); color: var(--fg); }
+.navgroup-item.active { background: var(--bg-3); color: var(--accent); }
+.navgroup-item-icon { font-size: 14px; }
+/* 顶栏全屏按钮:全局入口(原先只在宠物列表工具栏),随账号下拉一起靠右。
+   按钮默认透明融入半透明磨砂顶栏,悬停/激活才给反馈,避免实色块与背景割裂 */
+.topbar-fs {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border-radius: var(--radius); cursor: pointer; font: inherit;
+  background: transparent; border: 1px solid transparent; color: var(--fg-dim);
+  transition: border-color .15s ease, background .15s ease, color .15s ease, transform .08s ease;
+}
+.topbar-fs:hover {
+  border-color: var(--line); background: var(--bar-hover); color: var(--fg);
+}
+.topbar-fs:active { transform: scale(.97); }
+.topbar-fs:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
+.topbar-fs.on { color: var(--accent); }
+.topbar-fs.on:hover { border-color: var(--accent); background: var(--accent-soft); }
+/* ---- 账号切换器(AccountSelect / AccountSheet / AccountItem / AccountAvatar) ----
+   两套 DOM:桌面锚定浮层、手机底部 sheet(为何不能靠 CSS 变形态,见 AccountSelect.jsx)。
+   共用:触发条、账号行、徽章头像。此处按「徽章 → 触发条 → 列表 → 浮层 → sheet」组织。 */
+
+/* 宽度按内容走,不再钉死一个常数:昵称 + UID 一共多宽事先不知道,钉死了稍长就吃省略号
+   (实测「测试测试名字 (UID:123456789)」约 226px,而原先 .account-select 卡在 220px)。
+   仍留一个随视口走的上限,免得超长昵称把导航挤没;窄屏另有媒体查询兜着。
+   min-width:0(连同 .account-select)让它在真挤不下时**先缩自己** —— flex 项的自动最小
+   尺寸是内容宽,不给 0 的话挤的是旁边的兄弟,顶栏会被撑高。 */
+.account-wrap { margin-left: auto; position: relative; min-width: 0; }
+.account-select { width: auto; min-width: 0; max-width: min(420px, 42vw); }
+
+/* ---- 徽章头像 ----
+   尺寸由父级继承下来的 --acct-avatar 决定(触发条 26 / 桌面行 30 / sheet 36),
+   同一枚徽章在三种容器里只是大小不同,不给它单独传 props。 */
+.acct-avatar {
+  --acct-avatar: 26px;
+  position: relative; flex: none;
+  width: var(--acct-avatar); height: var(--acct-avatar); border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  overflow: visible; /* 在线小点压在右下角外沿,裁掉就没了 */
+  /* 搪瓷质感:同色系的斜向渐变 + 顶部内高光 + 一圈比底色亮的同色描边,
+     与整站「深色底上的小物件」一致(同款材质见 styles/map.css 的 .map-vp)。
+     整盘用 hsl() 而非预置色板:色相由 JS 按账号注入(见 AccountAvatar.jsx),
+     明暗主题都只改饱和度,故切主题不会糊 —— 这也是不用固定色板的原因。 */
+  background:
+    linear-gradient(150deg,
+      hsl(var(--acct-h) 68% 62%),
+      hsl(var(--acct-h) 58% 42%) 70%,
+      hsl(var(--acct-h) 52% 34%));
+  box-shadow:
+    inset 0 1px 0 hsl(var(--acct-h) 90% 82% / .55),
+    inset 0 0 0 1px hsl(var(--acct-h) 80% 70% / .3),
+    0 1px 3px rgb(0 0 0 / .35);
+  user-select: none;
+}
+.acct-avatar-txt {
+  font-size: calc(var(--acct-avatar) * .46); font-weight: 700; line-height: 1;
+  color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / .3);
+}
+/* 真人头像(平台头像 URL,见 AccountAvatar.jsx)**盖在**首字徽章之上:
+   取不到头像或还在加载时,露出的就是下面那枚首字徽章,不会先闪一个空洞。
+   object-fit 用 cover 而不是 contain:头像多半是正方形,但保不齐有非方的,
+   contain 会在圆里留出两条底色边,看着像没加载好。
+   自带 border-radius 而不靠父级裁剪 —— 父级 .acct-avatar 是 overflow:visible
+   (在线小点压在外沿,裁掉就没了)。 */
+.acct-avatar-img {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  border-radius: 50%; object-fit: cover;
+  /* 定位元素天然压在静态的首字层之上,不必给 z-index;
+     在线小点在本元素之后且同为定位元素,照样压在头像之上。 */
+}
+/* 在线小点:压在徽章右下角外沿。刻意**不带 .privacy**(见 AccountAvatar.jsx)。
+   离线态仍用页面底色(--bg-1)当描边,把点从徽章上「抠」出来并避开徽章的亮色描边。 */
+.acct-avatar-dot {
+  position: absolute; right: -1px; bottom: -1px;
+  width: calc(var(--acct-avatar) * .32); height: calc(var(--acct-avatar) * .32);
+  min-width: 7px; min-height: 7px;
+  border-radius: 50%; background: var(--fg-dim);
+  border: 2px solid var(--bg-1);
+  transition: background .2s ease, box-shadow .2s ease, border-color .2s ease;
+}
+/* 在线态:绿心 / 深缝 / 白环三层(配色见 base.css 的 --online 处注释)。
+   为什么不再用「绿点 + 同色柔光」:那个点恒压在徽章**暗端**,而同色柔光与徽章同为深色,
+   边界抠不出来 —— 这正是「绿点看不清」的成因,且随主题换色也没用(徽章明度不随主题变)。
+   现改为:border 由页面底色换成深缝(反衬绿心),box-shadow 由同色柔光换成白环
+   (把整点从任意背景上分离)。盒子的宽高与边框宽度都未改动,故尺寸不变。 */
+.acct-avatar-dot.on {
+  background: var(--online);
+  border-color: var(--online-gap);
+  box-shadow: 0 0 0 2px var(--online-ring);
+}
+/* 左下角 PIN 锁:与在线小点(右下)分列两角,各占一角不打架。
+   刻意**不做成圆形徽标**(像在线小点那样):锁是方形图标,塞进圆里四角会顶到边;
+   给它一点内边距 + 圆角,让底色只在图标外围露出一圈即可。
+   描边用页面底色(--bg-1)把整块从徽章上「抠」出来,否则深色徽章上深色的锁看不见。
+   不带 .privacy:它不敏感(只说明该账号设了 PIN),且是扫视时要确认的东西 ——
+   糊掉会逼用户去点顶栏品牌名解除遮罩,得不偿失。 */
+.acct-avatar-pin {
+  position: absolute; left: -2px; bottom: -2px;
+  display: flex; align-items: center; justify-content: center;
+  width: calc(var(--acct-avatar) * .46); height: calc(var(--acct-avatar) * .46);
+  min-width: 12px; min-height: 12px;
+  border-radius: 4px;
+  background: var(--bg-1); color: var(--fg-dim);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .25);
+}
+
+/* ---- 触发条 ----
+   材质:弃用平板 var(--bg-2),改 160° 竖向微渐变 + 顶部内高光 + 发丝描边,
+   让它看着是顶栏里一件「有厚度的物件」而不是一个输入框。 */
+.account-trigger {
+  display: inline-flex; align-items: center; gap: 7px;
+  width: 100%; text-align: left; cursor: pointer; font: inherit; color: var(--fg);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px;
+  background: linear-gradient(160deg, var(--bg-2), var(--bg-1));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), inset 0 0 0 1px rgb(255 255 255 / .03);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.account-trigger:hover {
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), 0 0 0 3px var(--accent-soft);
+}
+.account-trigger:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
+.account-trigger.open {
+  border-color: var(--accent);
+  background: var(--bg-3);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .04);
+}
+.account-trigger .acct-avatar { --acct-avatar: 26px; }
+
+/* 昵称层:flex-basis 给 **0** 而不是 auto,是超长昵称能截断的关键 ——
+   basis:auto(内容宽)时它会参与「放不放得下」的判定,放不下就被挤走或撑宽,
+   flex-shrink 根本轮不上,省略号永远不出现。basis:0 后它只按可用空间伸缩,
+   超出部分才由本项的 overflow:hidden + text-overflow:ellipsis 收尾。
+   短昵称不受影响:.account-select 是 width:auto,仍按内容撑出「徽章 + 5 个字」的基准宽。 */
+.account-trigger-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 昵称**至少占 5 个字**的宽,更长的才自适应增长:否则 1 个字和 3 个字的账号宽度不同,
+   切账号时顶栏一档一档变宽变窄,紧邻的全屏/主题按钮跟着抖。
+   inline-block 是必需的:span 默认 inline,min-width 对 inline 元素无效。
+   用 em 而非 px:本环境 1 个汉字正好 1em(14px 字号 → 14px 字宽),字号若变基准自动跟着变。
+   基准必须落在**昵称**上而不是外层 .account-trigger-name —— 桌面端那层还含 UID
+   那截(「UID:100000002」约 114px),给它设 5em 等于把 UID 也算进 5 个字里,
+   短昵称照样一档一档变宽。
+   但**别给它加 max-width/overflow** —— 它是 inline-block,宽度随内容自然增长,
+   加截断没用。截断交给外层 .account-trigger-name(它是 flex 项,能收缩)。 */
+.acct-name { display: inline-block; min-width: 5em; }
+/* UID 与昵称并列、同排显示(手机端由媒体查询整条去掉,不再换行到第二行 ——
+   换行会把顶栏撑高一截,滚动时各页高度不一致,反而不如把这点宽度让给昵称)。 */
+.acct-uid { flex: none; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+/* 图标化后 font-size 对 SVG 无效,改 inline-flex 居中;旋转仍作用于本容器 */
+.account-caret { flex: none; color: var(--fg-dim); display: inline-flex; align-items: center; transition: transform .2s ease; }
+.account-trigger.open .account-caret { transform: rotate(180deg); }
+
+/* ---- 账号行(桌面浮层与手机 sheet 共用,唯一的行渲染源) ----
+   布局:徽章 → 昵称(可截断) → 称号 → PIN 锁 → UID → 对勾。
+
+   padding 必须显式清 0:它是 <ul>,浏览器默认给 40px 的 padding-inline-start
+   (list-style:none 只去掉了圆点,**不动这个内边距**)。
+   桌面端一直看不出来:那里的 <ul> 同时挂着 .account-dropdown(padding:5px),
+   把 40px 覆盖掉了;手机端 sheet 里的 <ul> 只有 account-list 一个类,
+   于是整个列表连「管理 PIN / 删除账号」一起右偏 40px,左边空一大块、右边贴边。 */
+.account-list { list-style: none; margin: 0; padding: 0; }
+.account-item {
+  display: flex; align-items: center; gap: 8px;
+  cursor: pointer; user-select: none;
+  transition: background .12s ease;
+}
+.account-item .acct-avatar { --acct-avatar: 30px; }
+.account-item-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 500;
+}
+.account-item-uid { font-size: 12px; flex: none; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+/* 对勾槽位恒定占位(未选中也占同样宽),只改槽内对勾的透明度与缩放 ——
+   否则选中行的昵称会比其它行短一截,各行名字对不齐,扫视反而更慢。 */
+.account-item-check {
+  flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent); opacity: 0; transform: scale(.6);
+  transition: opacity .12s ease, transform .12s ease;
+}
+.account-item.cur .account-item-check { opacity: 1; transform: none; }
+.account-item.hi { background: var(--bg-3); }
+.account-item.cur { background: var(--accent-soft); }
+.account-item.cur .account-item-name { color: var(--accent); }
+.account-item.cur .account-item-uid { color: var(--accent); opacity: .75; }
+
+/* 底部操作行:管理 PIN + 删除账号。
+   **display:flex 必须显式写**:这个 <li> 只有 account-actions 一个类,不带
+   .account-item,而 <li> 默认是 display:list-item —— 不写的话下面的 gap /
+   justify-content 全无效,按钮的 flex:1 也跟着失效(它压根不是 flex item),
+   于是两个按钮按内容宽挤在左边、右边空一大片(实测 366px 的行里只占 137px)。 */
+.account-actions { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+.account-actions:hover { background: none; }
+.account-action-btn { font-size: 12px; padding: 5px 10px; }
+.account-del-btn { color: var(--fg-dim); }
+.account-del-btn:hover { color: var(--red); border-color: var(--red); }
+
+/* ---- 桌面浮层:锚定在触发条下方 ----
+   定位用 right:0 + left:auto 而不是 left:0/right:0 两边都钉:
+   加了对勾与徽章后浮层可能比触发条宽,而 .account-wrap 在顶栏最右侧,
+   left:0 会让浮层向右溢出视口。min-width 保证它至少与触发条同宽。 */
+.account-dropdown {
+  position: absolute; top: calc(100% + 6px); right: 0; left: auto;
+  min-width: max(100%, 240px);
+  max-height: min(40vh, 320px); overflow-y: auto;
+  padding: 5px; z-index: var(--z-popover);
+  background: var(--bg-1); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  animation: account-pop-in .12s ease-out;
+  /* 从右上角展开:原点贴着触发条那一侧,视觉上像是从按钮里长出来的 */
+  transform-origin: top right;
+}
+.account-dropdown .account-item { padding: 7px 8px; border-radius: 8px; }
+.account-dropdown .account-actions { padding-top: 8px; border-top: 1px solid var(--line); }
+@keyframes account-pop-in {
+  from { opacity: 0; transform: scale(.96) translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- 手机端底部 sheet(AccountSheet,portal 到 document.body) ---- */
+.account-scrim {
+  position: fixed; inset: 0; z-index: var(--z-scrim);
+  background: rgb(0 0 0 / .55); backdrop-filter: blur(4px);
+  animation: account-fade-in .18s ease-out;
+}
+.account-scrim.closing { animation: account-fade-in .18s ease-out reverse forwards; }
+@keyframes account-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+.account-sheet {
+  /* fixed 而不是 absolute:portal 的根 .account-sheet-root 是静态定位,absolute 会以
+     **初始包含块**(锚在文档原点的视口大小矩形)为基准 —— 页面往下滚一段再点开,
+     sheet 会整体上移同样的距离、悬在屏幕中间而不是贴底。顶栏是 sticky 的,
+     滚到哪儿都点得开,这个偏移必然复现。遮罩 .account-scrim 与另两处抽屉
+     (styles/panel.css、styles/map.css)同理,都用 fixed。 */
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-drawer);
+  /* 贴底,左右撑满,只有顶部两角圆 —— 底部抽屉的标准形态 */
+  border-radius: 18px 18px 0 0;
+  background: var(--bg-1); border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 32px rgb(0 0 0 / .35);
+  padding: 0 12px calc(12px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column;
+  /* 与 styles/map.css 的 .map-filters 同一条曲线(安卓/iOS 的系统抽屉默认曲线),
+     起手快、末尾缓,上滑时有一种「被推上来然后停住」的手感。 */
+  animation: account-sheet-in .28s cubic-bezier(.32, .72, 0, 1);
+}
+.account-sheet.closing { animation: account-sheet-in .18s ease-in reverse forwards; }
+@keyframes account-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+.account-sheet-grip {
+  width: 36px; height: 4px; border-radius: 999px; background: var(--line);
+  margin: 8px auto 4px; flex: none;
+}
+.account-sheet-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 2px 2px 8px; flex: none;
+}
+.account-sheet-title { font-size: 15px; font-weight: 600; }
+.account-sheet-close { flex: none; }
+/* 列表**左右通栏**:抵消 sheet 的 12px 左右内边距,让账号行的高亮/选中背景
+   一直延伸到 sheet 边缘 —— 移动端抽屉里的列表行是通栏的,缩在中间会显得
+   「每边都差一截、没填满」。行本身再给 12px 的左右 padding,
+   故文字的起始位置与上面「切换账号」标题仍然对齐,视觉上不散。 */
+.account-sheet .account-list {
+  max-height: min(60vh, 420px); overflow-y: auto;
+  margin: 0 -12px; padding: 0 12px 4px;
+}
+.account-sheet .account-list .acct-avatar { --acct-avatar: 36px; }
+/* 行高 56px:移动端触控基线(见 base.css 的 760px 媒体查询)之上再放一档,
+   账号切换是低频但后果大的操作,宁可多点几次也不要误触。 */
+/* 行的左右 padding 用 12px 而不是 10px:与 sheet 自身的内边距一致,
+   这样「昵称的起始位置」和上面「切换账号」标题、下面两个按钮都对齐在同一条竖线上。
+   (列表已用负 margin 通栏,这里的 padding 就是行内的呼吸空间。) */
+.account-sheet .account-item { padding: 10px 12px; border-radius: 12px; font-size: 15px; gap: 10px; }
+.account-sheet .account-item:active { background: var(--bg-3); }
+.account-sheet .account-item-check { width: 18px; }
+.account-sheet .account-actions {
+  padding-top: 10px; border-top: 1px solid var(--line); gap: 10px;
+}
+.account-sheet .account-action-btn { flex: 1; min-height: 44px; font-size: 14px; }
+
+/* 系统开了「减少动态效果」:关掉一切位移,只留不透明度过渡。
+   注意 AccountSheet 的卸载计时也读同一条查询(见该组件的 EXIT_MS),两边必须一致。 */
+@media (prefers-reduced-motion: reduce) {
+  .account-dropdown, .account-sheet, .account-scrim, .account-scrim.closing, .account-sheet.closing {
+    animation-duration: .01ms;
+  }
+  .account-caret, .account-item-check { transition: none; }
+  .brand-logo, .brand-name::after { transition: none; }
+  /* 扫光是纯装饰,这里直接去掉而不是缩短到 .01ms —— 缩短后仍会有一帧亮线闪过。
+     基础态 opacity:0,所以关掉动画即彻底不可见。 */
+  .brand-spark { animation: none; }
+  /* 二级菜单:去掉淡入与位移,显隐仍要瞬时可用。
+     注意 visibility 的过渡同时承担了「鼠标斜穿时的宽限」(见 .navgroup-pop 的注释),
+     关掉后菜单会在鼠标掠过空隙的瞬间就收 —— 这是减少动效模式下应当接受的行为:
+     用户明确要求不要动效,不是要求更多宽容时间。菜单本身仍可点开,功能不受影响。 */
+  .navgroup-pop { transition: none; }
+  .navgroup-pop, .navgroup:hover .navgroup-pop, .navgroup:focus-within .navgroup-pop { transform: none; }
+}
+
+/* ---- 截图防泄(全局开关)----
+   点击顶栏品牌名「rocom-go」切换:默认开启(html 有 data-privacy 属性),
+   敏感文字(.privacy:昵称/UID/站名)常驻模糊;点击品牌名解除全部,再点恢复。
+   不依赖任何窗口焦点/鼠标/触屏事件——截图/录屏/投屏不触发 DOM 事件,默认即保护最可靠。
+   品牌名遮罩开启时变暗,作为当前模式的视觉提示(它是这块唯一的「可点」暗示,
+   刻意不做得更明显 —— 见 .brand 处的注释)。
+
+   另有**一处自动解除**:切换账号时(见 hooks/usePrivacy 的 setOff 与 App.jsx 的两处调用)。
+   切过去后昵称/UID/头像全是糊的,用户没法确认自己切到了哪个账号,而切换是他亲手做的。
+   首屏默认账号没设 PIN 时不解除(那是 useAccounts 自行选定的,不是主动操作)。 */
+html[data-privacy] .privacy {
+  filter: blur(5px);
+  transition: filter .12s ease;
+  user-select: none;
+}
+html[data-privacy] .brand { color: var(--fg-dim); }
+/* 铭牌是两段配色 + 一道尾迹,父级的 color 压不住子级显式声明的颜色:
+   遮罩开启时要「整块一起变弱」(那是「当前处于遮罩」唯一的提示),故逐个收。 */
+html[data-privacy] .brand-word { color: inherit; }
+html[data-privacy] .brand-name::after { opacity: .3; }
+
+/* ---- 底部 tab(移动) ---- */
+.bottomnav { display: none; }
+
+/* 内容区:给一个阅读栏宽上限并居中。
+   原先没有上限,2560 宽屏上宠物列表的 10 列表格横铺整屏 —— 行长过长时,眼睛从
+   最左扫到最右要移动很大距离,回扫时容易串行,而这类工具站恰恰是要逐列对比的。
+   取 1720px:够放下「312 侧栏 + 1160 表格」这一最宽组合且还留余量,常用宽度下不会触发。
+   地图页要占满视口,由 map.css 覆写回 none。
+
+   居中用 margin-inline:auto 而不是给外层加容器:.content 是 .app 的 flex 项
+   (flex:1 撑满垂直空间),它自己限宽居中不影响 .app 的高度链。 */
+.content { flex: 1; padding: 16px; min-width: 0; width: 100%; max-width: 1720px; margin-inline: auto; }
+
+@media (max-width: 760px) {
+  .topnav { display: none; }
+  /* 移动端顶栏:收紧间距,给内容(账号选择器)更多横向空间;全屏/主题按钮缩成纯图标(隐藏文字) */
+  .topbar { gap: 8px; padding: 8px 12px; }
+  .brand { font-size: 10px; max-width: none; }
+  /* 版本号**特意不在这里隐藏** —— 原先有一行 `.topbar-ver { display: none; }`,
+     现在顶栏靠上面的收紧间距 + 藏掉导航文字来腾地方,版本号(10px)留着。
+     要再收紧的话别先删它:窄屏验证在 web/scripts/verify-account-width.mjs 的手机分支;
+     极窄屏(≤359px)确实放不下的那条规则在文件末尾。 */
+  .topbar-fs { padding: 6px 8px; }
+  .topbar-fs-text { display: none; }
+  /* 手机端触发条**整体靠右**:
+       - .account-wrap 交回固有宽(flex 复位),不再 flex:1 接管剩余空间;
+       - margin-left:auto 把整条推到顶栏右端;
+       - .account-select 也回到 width:auto,不再撑满 —— 撑满时内容会左对齐,
+         右边空一大截,看着就是「没靠右」。
+     三者是一套,改任何一个都要看另外两个。
+
+     为什么要靠右:顶栏右侧是主题按钮那一组操作区,账号紧贴着它排,
+     视觉上归到同一组;撑满时它贴在左端紧挨 brand,中间那片空白会让人
+     以为那块也是可点的。
+
+     靠右的第二个好处:展开的 sheet 是贴底的,而触发条在右上 —— 手指点右上角、
+     从底部抬起,两者不打架,误触更少。
+
+     (历史:flex:1 + width:100% 撑满 → width:auto + margin-left:auto 靠右。
+      撑满那条判据是在「要让超长昵称多显示几个字」的前提下才成立的,
+      而昵称现在由 ellipsis 收尾,不再靠撑满争取宽度。) */
+  .account-wrap { flex: 0 1 auto; margin-left: auto; }
+  /* max-width 不能整个去掉:去掉后昵称再长也不会截断(下面的收缩与 ellipsis
+     都建立在「有一个上限」之上),360 窄屏下整条会溢出视口。
+     但也不能沿用 vw —— vw 是按视口算的,而这里真正要防的是「挤掉 brand」,
+     那是顶栏内的竞争关系。故给一个按内容算的绝对上限 200px:
+     实测 360 视口下 brand ~110px + 触发条 200px + 右侧按钮 ~70px 仍放得下。 */
+  .account-select { max-width: 200px; width: auto; min-width: 0; }
+  /* 上下收到 2px,箭头去掉(点整条都能展开,箭头是冗余的) */
+  .account-trigger { padding: 2px 8px; gap: 6px; }
+  .account-trigger .account-caret { display: none; }
+  /* 昵称在手机端已不渲染(见 AccountSelect 的 !mobile 条件),故那条 5em 下限
+     在这里用不上 —— 只留「兜底文案」用的收缩规则(无账号时显示「选择账号…」)。
+     桌面的 5em 保持不动:那里宽度充裕,按内容宽反而不必要地频繁变宽。 */
+  .account-trigger .account-trigger-name { flex: 0 1 auto; min-width: 0; }
+  /* UID 在手机端是**唯一的文本标识**了(昵称已不显示),故给回正常字号 ——
+     之前压到 9px 是为了给昵称让位,现在没有让位的对象了,太小反而看不清。 */
+  .account-trigger .acct-uid { display: inline; font-size: 11px; margin-right: 2px; }
+  /* 当日榜称号(大富翁/赚钱王/败家子)在手机端不渲染:它在账号 sheet 的每一行里都写着,
+     顶栏这一格该留给身份本身(徽章 + UID)。腾出来的 ~40px 是给「品牌名 + 版本号」的 ——
+     品牌名由三个汉字改成 rocom-go(8 字符)后宽了约 17px,360px 顶栏正好卡在临界:
+     不腾出这 40px,360/390 的品牌名会折成两行、320px 溢出从 2px 涨到 14px(实测)。
+     桌面端照旧渲染。 */
+  .account-trigger .rank-title { display: none; }
+  /* 同 .topbar:backdrop-filter 创建层叠上下文,故本栏层级须高于内容区全部浮层。 */
+  .bottomnav {
+    display: flex; position: sticky; bottom: 0; z-index: var(--z-shell);
+    background: var(--bar-bg); backdrop-filter: blur(10px);
+    border-top: 1px solid var(--line);
+  }
+  .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 0; color: var(--fg-dim); background: none; border: none; cursor: pointer; -webkit-appearance: none; appearance: none; transition: color .15s ease; }
+  .tab.active { color: var(--accent); }
+  .tab-icon { font-size: 19px; }
+  .tab-label { font-size: 11px; }
+  /* 底部「我的背包」分组 tab:点击向上弹出子菜单面板(宠物列表/精灵蛋)。
+     .tabgroup 自身不做定位上下文,面板 absolute 相对 sticky 的 .bottomnav 全宽居中 */
+  .tabgroup { flex: 1; }
+  .tabgroup .tab { width: 100%; }
+  /* 同 .navgroup-pop:困在 .bottomnav 的层叠上下文内,对外表现恒为 --z-shell,
+     故用 --z-popover 即可,不必写成 --z-drawer(会误导)。 */
+  .tabgroup-pop {
+    position: absolute; bottom: calc(100% + 8px); left: 12px; right: 12px;
+    background: var(--bar-bg); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: 0 -8px 24px rgba(0,0,0,.25); padding: 8px; z-index: var(--z-popover); backdrop-filter: blur(10px);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .tabgroup-item {
+    display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 8px;
+    color: var(--fg-dim); transition: background .15s ease, color .15s ease;
+  }
+  .tabgroup-item:hover { background: var(--bg-2); color: var(--fg); }
+  .tabgroup-item.active { background: var(--bg-3); color: var(--accent); }
+  .tabgroup-item-icon { font-size: 17px; }
+  .tabgroup-item-label { font-size: 13px; }
+  .content { padding: 12px; padding-bottom: 72px; }
+  /* 地图页占满高度:底部导航为 sticky(在流内),content 的 flex:1 已停在其上方,
+     故去掉为滚动页预留的额外 70px 底距,只留与两侧一致的 12px。 */
+  .content:has(.map-page) { padding-bottom: 12px; }
+}
+
+/* 极窄屏(≤359px,如 iPhone SE 一代 320、折叠屏外屏 280)放不下版本号,单独隐藏。
+   实测(web/scripts 里的临时多宽度探测,2026-09):
+     300px → 顶栏溢出 34px;320px → 溢出 16px 且账号触发条被挤成两行(顶栏 53→63px);
+     344px → 不溢出但触发条已在换行边缘;360px → 余量 101px,410px → 155px。
+   为什么按「整机宽度」分档而不是「再挤一挤」:顶栏内边距(12→8)与 gap(8→6)全加起来
+   只能挪出 16px,而账号触发条的宽度随 UID/称号长度变(实测 169px 起),挪出来的那点
+   会被吃回去 —— 320px 刚好卡在 0 余量,换个长 UID 又溢出。故对占绝大多数的 ≥360px
+   (安卓基准 360、iPhone 375/390/414)一律显示,只在这档极老机型上隐藏。 */
+@media (max-width: 359px) {
+  .topbar-ver { display: none; }
+}
+
+/* 360~389px 这一档(安卓基准 360、iPhone 375/8 等)是**带上版本号之后**最挤的一段:
+   用线上真实账号量过(称号「赚钱王」+ UID 9 位 → 账号触发条 189px)——
+     360px:顶栏溢出 4px、品牌被压到 28px、顶栏被挤高(54 → 63px);
+     375px:不溢出但顶栏仍被挤高;390px 起才恢复正常。
+   故只在这一档把内边距 12→8、gap 8→4,合计腾出 24px(360px 下留 8px 余量)。
+   390px 以上维持原样;≤359px 因为隐藏了版本号本来就不缺空间,也不动 —— 别把它当成
+   「手机端统一收紧」,它只为「多出来的那 34px 版本号」服务,见 .topbar-ver 的注释。 */
+@media (min-width: 360px) and (max-width: 389px) {
+  .topbar { gap: 4px; padding: 8px; }
+}
