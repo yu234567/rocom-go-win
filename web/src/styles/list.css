@@ -246,16 +246,19 @@
 
 /* gap 7→4、padding 收紧:实测数据区 283px 里 gap+padding 就占 83.5px(约三成),
    而它们不承载任何信息。收紧是纯赚 —— 卡片矮 40px 且信息一毫不丢。 */
-.pt-body { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 10px; min-width: 0; }
+.pt-body { display: flex; flex-direction: column; gap: 5px; padding: 9px 11px 11px; min-width: 0; }
 /* 名字区:系别已移到图上,名字独占整行(不再有 55% 的宽上限)。 */
 .pt-head { display: flex; align-items: flex-start; gap: 6px; }
 .pt-head-text { flex: 1 1 auto; min-width: 0; }
 .pt-name {
-  font-size: 14px; font-weight: 700;
+  /* 15px + 700:卡面信息偏小是反复被提的问题,名字与下面的数值一起抬一档。 */
+  font-size: 15px; font-weight: 700;
+  display: flex; align-items: center; gap: 5px; /* 性别图标与名字拉开,原先贴在一起 */
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.pt-name > *:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pt-sub {
-  font-size: 11px; color: var(--fg-dim); margin-top: -4px;
+  font-size: 12px; color: var(--fg-dim); margin-top: -3px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -265,7 +268,7 @@
   padding: 6px 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
 }
 .sixgrid-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.sixgrid-top { display: flex; align-items: center; gap: 2px; min-width: 0; font-size: 12px; line-height: 1; }
+.sixgrid-top { display: flex; align-items: center; gap: 3px; min-width: 0; font-size: 13px; line-height: 1; }
 .sixgrid-ic { width: 14px; height: 14px; object-fit: contain; flex: none; }
 .sixgrid-top b { color: var(--gold); font-weight: 700; }
 .sixgrid-talent { font-style: normal; font-size: 10px; font-weight: 700; color: var(--gold); }
@@ -280,7 +283,7 @@
    性格/特长/血脉/系别/形态都已移到图上,数据区只剩这两项低频信息。
    原先它们混在单行胶囊里被 nowrap 截断(奖牌显示不全即由此)—— 现在独占
    一行、各自可省略,不再互相挤掉。两者都可能为空,空容器折叠(免白占 gap)。 */
-.pt-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; min-width: 0; }
+.pt-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
 .pt-meta:empty { display: none; }
 .pt-meta-i {
   display: inline-flex; align-items: center; gap: 3px;
@@ -295,7 +298,7 @@
    各占一行而非并排:并排时每半 ~105px 放不下四项,实测溢出并让百分位与标尺
    重合(见 PetCard.jsx 注释)。全宽下四项从容,标尺拉长后位置更易读。 */
 .measure { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.5; min-width: 0; }
-.measure-lb { flex: none; width: 24px; color: var(--fg-dim); }
+.measure-lb { flex: none; width: 26px; color: var(--fg-dim); font-size: 12px; }
 .measure-v { font-weight: 700; color: var(--fg); white-space: nowrap; }
 .measure-v i { font-style: normal; font-weight: 400; font-size: 10px; color: var(--fg-dim); margin-left: 1px; }
 /* 标尺:轨道 + 游标。游标带一圈卡片底色的描边(box-shadow),
@@ -323,7 +326,7 @@
   flex: 1 1 auto; min-width: 0; color: var(--fg-dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pt-time { flex: none; font-size: 10px; }
+.pt-time { flex: none; font-size: 11px; }
 
 /* ---- 表格视图 ----
    列宽自适应内容(table-layout:auto):每列按本列最长内容自动撑开,随每页数据动态重算,

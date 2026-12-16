@@ -223,7 +223,40 @@ func (s *Server) GetLastGathers(account string) *GatherPayload {
 // 回答「哪儿会有」),这里只是服务器当下真下发的实体(回答「这会儿有」)。
 // 见 GatherPayload 的说明。
 func (s *Server) handleGathers(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.snap.getGather(s.acct(r)))
+	acc := s.acct(r)
+	payload := s.snap.getGather(acc)
+	at := s.store.GatheredAt(acc)
+	if payload == nil && len(at) == 0 {
+		// 既没收到过实时实体、库里也没有任何采集记录:保持契约返回 null
+		// (前端据 null 与 []gathers 区分「还没有数据」与「附近确实没有」)。
+		writeJSON(w, nil)
+		return
+	}
+	if payload == nil {
+		// 还没推过 gathers(刚开页面/视野里没有实体):仍要把「已采到过的刷新点」
+		// 给出去,否则前端拿不到 picked,POI 图层的「已采集」淡化就永远不生效。
+		payload = &GatherPayload{Account: acc}
+	}
+	// picked 以**库里的持久记录**为准(StarGathered),而不是缓存快照里那份 ——
+	// 快照是上次推送时的,采集后若没有立刻触发推送就还是旧值。
+	// GatheredAt 同时给出每个点的采集时刻,前端据此算刷新倒计时。
+	merged := map[int32]bool{}
+	for _, rid := range payload.Picked {
+		merged[rid] = true
+	}
+	for rid := range at {
+		merged[rid] = true
+	}
+	picked := make([]int32, 0, len(merged))
+	for rid := range merged {
+		picked = append(picked, rid)
+	}
+	sort.Slice(picked, func(i, j int) bool { return picked[i] < picked[j] })
+	payload.Picked = picked
+	if len(at) > 0 {
+		payload.PickedAt = at
+	}
+	writeJSON(w, payload)
 }
 
 // zoneProgress 是某区域的眠枭之星收集进度(服务器口径,合并同区域的独立星/光点/石像)。
@@ -284,4 +317,54 @@ func (s *Server) handlePois(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(zones, func(i, j int) bool { return zones[i].Camp < zones[j].Camp })
 	writeJSON(w, map[string]any{"kinds": kinds, "pois": pts, "zones": zones})
+}
+
+// HealthPayload 是 /api/health 的响应:把「为什么地图上看不到东西」拆成几项可自检信号,
+// 免得每次都要翻日志、查数据库里的会话密钥。
+//
+// 判定顺序与用户实际排查顺序一致(前面的问题会掩盖后面的):
+//   1. 抓到包了吗      —— 0 说明网卡选错 / 没管理员权限 / 游戏没在 8195 通信
+//   2. 密钥解开了吗    —— 丢弃量远大于包量说明密钥失效,需断网重连
+//   3. 认出账号了吗    —— 空说明没见到登录回包
+//   4. 知道场景了吗    —— 0 说明还没收到进场景包
+type HealthPayload struct {
+	OK      bool   `json:"ok"`
+	Hint    string `json:"hint"` // 给人看的结论;空 = 一切正常
+	// Packets 仅 Linux 有意义(AF_PACKET 统计);Windows 恒 0,前端不得据此判断。
+	Packets uint64 `json:"packets"`
+	NoKey   int    `json:"noKeyDropped"`
+	BadKey  int    `json:"badKeyDropped"`
+	Account string `json:"account"`
+	Online  bool   `json:"online"`
+	Scene   int32  `json:"sceneResId"`
+}
+
+// handleHealth 返回抓包管线自检结果(GET /api/health)。
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	acc := s.acct(r)
+	cs := s.CaptureStats()
+	h := HealthPayload{
+		Packets: cs.Packets, NoKey: cs.NoKey, BadKey: cs.BadKey,
+		Account: acc, Online: s.AccountOnline(acc),
+	}
+	if pos := s.GetLastPosition(acc); pos != nil {
+		h.Scene = pos.SceneResID
+	}
+	// 只给唯一一条最该采取的行动 —— 一次抛一堆等于没说。
+	switch {
+	// ⚠️ 不要用 Packets==0 判「没抓到包」:那个计数是 Linux AF_PACKET 专属统计,
+	// Windows 上恒为 0(pipeline.PacketSeen 的 !linux 实现直接返回 0)——用了会误报。
+	// 改为「既没账号、也没看到场景」这种可判定的组合。
+	case h.Account == "" && h.Scene == 0 && h.NoKey+h.BadKey == 0:
+		h.Hint = "没抓到任何包:确认 Npcap 已安装、程序日志里自动选中的网卡是对的(连 WiFi 时可手动传 -iface 指定 WLAN 网卡)、游戏在 8195 端口通信"
+	case h.NoKey+h.BadKey > 100 && h.Packets > 0 && (h.NoKey+h.BadKey) > int(h.Packets)/2:
+		h.Hint = "会话密钥失效:在游戏里断网 5~10 秒再恢复(或重登),让它重新协商密钥"
+	case h.Account == "":
+		h.Hint = "还没识别到账号:在游戏里重新登录一次"
+	case h.Scene == 0:
+		h.Hint = "还没拿到场景信息:在游戏里传送一次(任意传送点)"
+	default:
+		h.OK = true
+	}
+	writeJSON(w, h)
 }

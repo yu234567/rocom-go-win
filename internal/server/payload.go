@@ -137,7 +137,7 @@ type WildMark struct {
 	// 炫彩数值(普通=(粒子id<<20)|配色id;隐藏=1/2/3 赛季、1000);前端据此渲染色卡
 	GlassValue int32 `json:"glassValue,omitempty"`
 	Mutation   int32 `json:"mutation,omitempty"` // 原始 mutation_type 位标志(排查用)
-	Stale      bool  `json:"stale,omitempty"`    // 已离开 AOI:位置是最后所见,前端置灰
+	Stale      bool  `json:"stale"`               // 已离开 AOI:位置是最后所见,前端置灰
 	// Inject 标记这是管理员投放的假精灵(非游戏真实流量),前端据此显示撤销按钮与视觉提示。
 	// 仅出现在注入的标记上。
 	Inject bool `json:"inject,omitempty"`
@@ -169,6 +169,20 @@ type GatherPayload struct {
 	Account    string       `json:"account"`
 	SceneResID int32        `json:"sceneResId"`
 	Gathers    []GatherMark `json:"gathers"`
+	// Picked 是本场景内**确实采到过东西**的刷新点 id(→ POI.R 的候选点位)。
+	// 前端把对应候选点淡化到 30%:查缺补漏时一眼看出哪些跑过了。换场景即清空 ——
+	// 采集物会按刷新规则再刷,重进后应当回到「没采过」。
+	Picked []int32 `json:"picked,omitempty"`
+	// PickedAt 是上面每个刷新点的**采集时刻**(unix 秒)。
+	// 采集物刷新周期约 22 小时(玩家社区口径,官方无文档),前端据此算「还有多久再刷」,
+	// 并在到点后把该点恢复成未采集的样子 —— 否则用户会一直看着一堆「已采」而白跑。
+	PickedAt map[int32]int64 `json:"pickedAt,omitempty"`
+	// ResetAt 是最近一次「整份作废」的时刻(unix 毫秒,0=从未重置)。
+	//
+	// 用途:同场景传送时服务器**不发**周边实体快照(0x014a),采集物列表会空一段时间,
+	// 前端据此在刚重置后的窗口里显示「走几步即可加载」,免得用户把「数据没到」
+	// 当成「这里没货」。时间戳由后端给,前端就不用自己猜哪次变化是传送。
+	ResetAt int64 `json:"resetAt,omitempty"`
 }
 
 // GatherMark 是当前视野里的一个采集物实体。

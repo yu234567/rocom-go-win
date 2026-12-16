@@ -17,6 +17,18 @@
         "talentLv": 5,
         "value": 180
       },
+      "eggGroups": [
+        {
+          "desc": "不定形",
+          "id": 12,
+          "name": "魔力"
+        },
+        {
+          "desc": "怪兽",
+          "id": 2,
+          "name": "巨灵"
+        }
+      ],
       "gender": "♂",
       "gid": 1001,
       "heightM": 1.8,
@@ -100,6 +112,18 @@
         "talentLv": 0,
         "value": 0
       },
+      "eggGroups": [
+        {
+          "desc": "陆上",
+          "id": 6,
+          "name": "动物"
+        },
+        {
+          "desc": "人型",
+          "id": 9,
+          "name": "拟人"
+        }
+      ],
       "gender": "",
       "gid": 1002,
       "heightM": 0,

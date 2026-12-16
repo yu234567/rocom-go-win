@@ -19,6 +19,8 @@ import (
 	"bytes"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/zxsos/rocom-go-parse/wire"
 )
 
 // FurniturePosScale 是家具坐标相对场景世界坐标的倍数(实测家具 19800 ↔ 宠物/玩家 198)。
@@ -242,3 +244,81 @@ func ParseNpcNextAct(appBody []byte) (npcID uint64, optionID int32, ok bool) {
 
 // c2sSubHeaderLen 是 c2s AppBody 里 protobuf 之前的子头长度(实测恒为 6)。
 const c2sSubHeaderLen = 6
+
+// ParseNpcNextActPt 取 0x0137 交互请求里的 **npc_pt(5)** —— 被交互 NPC 的精确世界坐标。
+//
+// 为什么要它:同场景传送后服务器不下发周边实体(见 pipeline 的 resetGathers 说明),
+// 那时 marks/seen 都是空的,只剩 npc_id 这个服务器内部 actor_id,反查不到刷新点。
+// 而这条请求本身就带着 NPC 坐标,拿它在候选点位里找最近的那个就够了 ——
+// 这是**厘米级**的精确位置,不用再靠玩家站位去猜。
+func ParseNpcNextActPt(appBody []byte) (x, y, z int32, ok bool) {
+	body := appBody
+	if i := bytes.Index(body, tsf4gMark); i >= 0 {
+		body = body[:i]
+	}
+	if len(body) <= c2sSubHeaderLen {
+		return 0, 0, 0, false
+	}
+	body = body[c2sSubHeaderLen:]
+	for _, pt := range wire.Subs(body, 5) { // npc_pt
+		wire.ScanFields(pt, func(num protowire.Number, typ protowire.Type, _ []byte, v uint64) {
+			if typ != protowire.VarintType {
+				return
+			}
+			switch num {
+			case 1:
+				x = int32(v)
+			case 2:
+				y = int32(v)
+			case 3:
+				z = int32(v)
+			}
+		})
+		if x != 0 || y != 0 {
+			return x, y, z, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// OpEndThrowReq 是 c2s 的投掷结束请求(ZONE_SCENE_END_THROW_REQ)。
+//
+// 它身上带着 throw_target_npc_infos:玩家投出去的东西**打到了哪些 NPC 实体**。
+// 丢精灵采集正是走这条路(没有 0x0137 交互包),所以这是唯一能知道「采的是哪一个」
+// 的地方 —— 光靠坐标猜在密集采集区必然出错。
+const OpEndThrowReq = 0x0202
+
+// ParseEndThrowTargets 取 c2s 投掷结束请求里的 throw_target_npc_infos(4)。
+//
+// 结构(见游戏描述符):
+//
+//	ZoneSceneEndThrowReq {
+//	    throw_type(1), gid(2), throw_effect(3),
+//	    throw_target_npc_infos(4) → repeated ThrowTargetNpcInfo { npc_id(1) }
+//	    throw_id(5), end_throw_pos(6), ...
+//	}
+//
+// 每条 ThrowTargetNpcInfo 里取 field 1 的 varint 当 actor_id。解不出返回空。
+func ParseEndThrowTargets(appBody []byte) []uint64 {
+	body := appBody
+	if i := bytes.Index(body, tsf4gMark); i >= 0 {
+		body = body[:i]
+	}
+	if len(body) <= c2sSubHeaderLen {
+		return nil
+	}
+	body = body[c2sSubHeaderLen:]
+
+	var out []uint64
+	wire.ScanFields(body, func(num protowire.Number, typ protowire.Type, raw []byte, _ uint64) {
+		if num != 4 || typ != protowire.BytesType {
+			return
+		}
+		wire.ScanFields(raw, func(n2 protowire.Number, t2 protowire.Type, _ []byte, v2 uint64) {
+			if n2 == 1 && t2 == protowire.VarintType && v2 != 0 {
+				out = append(out, v2)
+			}
+		})
+	})
+	return out
+}

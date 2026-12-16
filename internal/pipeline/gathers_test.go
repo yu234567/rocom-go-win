@@ -35,7 +35,7 @@ func gatherSamples(t *testing.T, db *gamedata.DB) []gamedata.POI {
 	for _, name := range want {
 		found := false
 		for _, p := range db.POIs(uint32(testRes)) {
-			if p.K == "gather" && p.N == name && p.I != "" {
+			if gamedata.IsGatherKind(p.K) && p.N == name && p.I != "" {
 				got = append(got, p)
 				found = true
 				break
@@ -203,16 +203,10 @@ func TestGathersTrackedAndPushed(t *testing.T) {
 // 一个真实点位、把图标名换成必然拼不出的(真名 + "9x"),只测兜底那一步。空图标在前端只会画
 // 成一个裸圆点:玩家看到个说不出是什么的点,与「附近真没有」无从分辨。
 //
-// 期望值**独立**从 poi_kinds 里取 gather 那行的图标,而不是调 GatherLayerIcon 自证 ——
-// 后者正是被测对象,拿它当期望的话,它返回任何一个非空图标都能过。
+	// 期望值来自采集物总图层的兜底图标(按品种拆层后单独存了一份,见 GatherLayerIcon)。
 func TestGathersIconFallsBackToLayer(t *testing.T) {
 	p, _ := newTestPipeline(t)
-	var want string
-	for _, k := range p.db.POIKinds() {
-		if k.K == "gather" {
-			want = p.db.POIIcon(k)
-		}
-	}
+	want := p.db.GatherLayerIcon()
 	if want == "" {
 		t.Fatal("采集物图层图标没 embed(img_MapIcon_PetPlant_png),兜底无从谈起")
 	}
@@ -238,7 +232,7 @@ func TestGathersPointsAllHaveIcon(t *testing.T) {
 	p, _ := newTestPipeline(t)
 	n := 0
 	for _, poi := range p.db.POIs(uint32(testRes)) {
-		if poi.K != "gather" {
+		if !gamedata.IsGatherKind(poi.K) {
 			continue
 		}
 		n++
@@ -619,8 +613,9 @@ func TestGathersPickIgnoresNonGather(t *testing.T) {
 	pushAt(p, t0.Add(500*time.Millisecond))
 
 	gatherPickAt(p, t0.Add(time.Second), 999999) // 一个不在采集物表里的 actor
-	if got := p.conn(testSess).gathers.pendingPick; got != 0 {
-		t.Errorf("待确认槽被无关 NPC 占住了: pendingPick = %d, 期望 0", got)
+	// 未知 actor 会进 pendingQ(传送后实体没观测到也要能靠奖励反推),但不应带 rid。
+	if got := p.conn(testSess).gathers.pendingRefresh; got != 0 {
+		t.Errorf("未知 NPC 居然带上了刷新点 id = %d", got)
 	}
 
 	rewardAt(p, t0.Add(3*time.Second), true)

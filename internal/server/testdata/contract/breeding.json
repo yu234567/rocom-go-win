@@ -34,7 +34,7 @@
           "weightPct": 0
         }
       },
-      "chainName": "火花（焰火/火神/烈火战神）",
+      "chainName": "火神",
       "confId": 3006,
       "createdAt": 1700000000,
       "eggs": {
@@ -46,7 +46,6 @@
           "weightKg": 4.2
         }
       },
-      "evo": 3003,
       "father": {
         "confId": 2000672,
         "gender": "♂",

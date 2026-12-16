@@ -21,7 +21,7 @@ import { IconBell, IconCheck, IconChevronDown, IconClose, IconRefresh, IconSlide
 // 组标题吸顶(见 map.css 的 .map-filters .filter-group > label):侧栏展开后能滚很长,
 // 没有路标就分不清当前这段是「收集进度」还是「野生宠物」。
 export default function LayerPanel({ pois, wilds, gathers, paint, routes, collapsed, onClose, onFocusZone }) {
-  const { kinds, poiOn, togglePoi, collectOn, toggleCollect, zoneStats } = pois
+  const { kinds, poiOn, togglePoi, collectOn, toggleCollect, zoneStats, gatherOpen, toggleGatherOpen, setGatherAll } = pois
   const dualNum = wilds.num.dual || 0
   const dualGone = wilds.numStale.dual || 0
   return (
@@ -40,7 +40,8 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
         <div className="filter-group">
           <label>地图图标</label>
           {kinds.length === 0 && <span className="muted" style={{ fontSize: 13 }}>该场景暂无可显示的图标</span>}
-          {kinds.map((k) => (
+          {/* 普通图层(魔力之源/炼金釜/星点…)直接列。 */}
+          {kinds.filter((k) => !k.k.startsWith('gather:')).map((k) => (
             <div className="map-layer-row" key={k.k}>
               <button className={'map-layer-btn' + (poiOn.has(k.k) ? ' on' : '')}
                 onClick={() => togglePoi(k.k)}>
@@ -51,11 +52,63 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
               {k.collect && (
                 <button className={'map-collect-btn' + (collectOn.has(k.k) ? ' on' : '')}
                   onClick={() => toggleCollect(k.k)} disabled={!poiOn.has(k.k)}
-                  title="收集模式:隐藏已收集的点(需先开启图层)" aria-label={`${k.n}收集模式`}
+                  title="收集模式:已采集的点淡化到 30%(仍显示),方便查缺补漏(需先开启图层)" aria-label={`${k.n}收集模式`}
                   aria-pressed={collectOn.has(k.k)}><IconCheck size={13} /></button>
               )}
             </div>
           ))}
+          {/* 采集物:43 个品种、3685 个固定刷新点。整层开关太粗(全画糊屏/全不画没用),
+              故后端按品种拆成 gather:<品种> 图层,这里收进一个可折叠子组,勾选要看的几种。 */}
+          {(() => {
+            const gks = kinds.filter((k) => k.k.startsWith('gather:'))
+            if (!gks.length) return null
+            const onCount = gks.filter((k) => poiOn.has(k.k)).length
+            return (
+              <>
+                <div className="map-layer-row">
+                  <button className="map-medal-toggle" onClick={toggleGatherOpen}
+                    aria-expanded={gatherOpen}
+                    title="按品种勾选要显示的采集物点位(全图固定的刷新点,不是此刻视野内的实体)">
+                    <span>采集物</span>
+                    <span className="map-route-count">{onCount}/{gks.length}
+                      <i className="muted"><IconChevronDown size={12} /></i>
+                    </span>
+                  </button>
+                  {/* 全选 / 全不选:43 个品种逐个点太累。 */}
+                  <button className={'map-collect-btn' + (onCount === gks.length ? ' on' : '')}
+                    onClick={() => setGatherAll(onCount !== gks.length)}
+                    title={onCount === gks.length ? '全部取消' : '全部显示(3685 个点位,会糊屏)'}
+                    aria-label="采集物全选">
+                    <IconCheck size={13} />
+                  </button>
+                </div>
+                {/* 候选点图标大小：3685 个点常需要压小些避免糊屏（与「实时采集物」的
+                    尺寸各自独立，那边要看得清、这边要能铺得开）。 */}
+                <div className="map-medal-row" title={`采集物候选点图标大小：${pois.gatherPx}px`}>
+                  <button className="map-collect-btn" onClick={pois.shrinkGatherPx}
+                    aria-label="采集物点位图标缩小">－</button>
+                  <span className="map-layer-name">图标大小</span>
+                  <span className="muted">{pois.gatherPx}px</span>
+                  <button className="map-collect-btn" onClick={pois.growGatherPx}
+                    aria-label="采集物点位图标放大">＋</button>
+                </div>
+                {gatherOpen && (
+                  <div className="map-route-list">
+                    {gks.map((k) => (
+                      <div className="map-route-row" key={k.k}>
+                        <button className={'map-collect-btn' + (poiOn.has(k.k) ? ' on' : '')}
+                          onClick={() => togglePoi(k.k)}
+                          aria-label={`${k.n}开关`} aria-pressed={poiOn.has(k.k)}><IconCheck size={13} /></button>
+                        <img src={imgURL(k.icon)} alt="" draggable={false} style={{ width: 18, height: 18 }} />
+                        <span className="map-layer-name">{k.n}</span>
+                        <span className="muted">{k.num}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )
+          })()}
           {/* 实时采集物:与上面「地图图标」里的采集物图层是同批东西的两种画法 ——
               那是全部候选刷新点(回答「哪儿会有」,默认关),这是此刻真刷着的
               (回答「这会儿有」)。故收进同一组、只用一条细分隔线隔开:拆成两组会被误当成
@@ -69,6 +122,13 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
               <span className="map-layer-name">实时采集物</span>
               <span className="muted">{gathers.total}</span>
             </button>
+          </div>
+          {/* 图标大小调节:30px 默认偏小、常被底图花纹吃掉,故默认 150%(45px)。 */}
+          <div className="map-medal-row" title={`实时采集物图标大小:${gathers.iconPx}px(默认 45px)`}>
+            <button className="map-collect-btn" onClick={gathers.shrinkIcon} aria-label="采集物图标缩小">－</button>
+            <span className="map-layer-name">图标大小</span>
+            <span className="muted">{gathers.iconPx}px</span>
+            <button className="map-collect-btn" onClick={gathers.growIcon} aria-label="采集物图标放大">＋</button>
           </div>
           <div className="map-gather-hint muted">
             周围所有采集物
@@ -117,14 +177,24 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
             <span className="map-layer-name">不画已离开视野的</span>
             <span className="muted">{wilds.staleTotal}</span>
           </div>
-          {/* 「离开视野的稀有也留着」:异色/炫彩与 ±100 满声的宠离开视野后常要回去找,
-              开了上面的「不画灰点」也不该把它们一起抹掉(见 useWildPets 的 keep)。默认开。 */}
+          {/* 「离开视野的稀有也显示」:异色/炫彩与 ±100 满声的宠离开视野后常要回去找,
+              开了上面的「不画灰点」也不该把它们一起抹掉(见 useWildPets 的 keep)。默认开。
+              文案刻意说成「例外」而不是并列开关,避免被读成与上一条互相矛盾。 */}
+          {/* 稀有精灵(异色/炫彩/±100 满声)图标大小:默认 32px(普通 40px 的 80%),每步 ±4px。 */}
+          <div className="map-medal-row" title={`稀有精灵图标大小:${wilds.rarePx}px(默认 32px = 普通的 80%)`}>
+            <button className="map-collect-btn" onClick={wilds.shrinkRarePx}
+              aria-label="稀有精灵图标缩小">－</button>
+            <span className="map-layer-name">稀有图标大小</span>
+            <span className="muted">{wilds.rarePx}px</span>
+            <button className="map-collect-btn" onClick={wilds.growRarePx}
+              aria-label="稀有精灵图标放大">＋</button>
+          </div>
           <div className="map-medal-row"
-            title="异色/炫彩、+100/-100 满声的宠离开视野后仍留在图上,方便回头去找">
+            title="在上面的「不画已离开视野的」生效时,仍保留这类稀有的灰点(异色/炫彩、+100/-100 满声)">
             <button className={'map-collect-btn' + (wilds.keepPrecious ? ' on' : '')}
               onClick={wilds.toggleKeepPrecious}
               aria-label="离开视野的稀有也显示" aria-pressed={wilds.keepPrecious}><IconCheck size={13} /></button>
-            <span className="map-layer-name">离开视野的稀有也显示</span>
+            <span className="map-layer-name">灰点例外:稀有仍显示</span>
           </div>
           {/* 体重/声音:区间规则,**与事件页共用同一套**(见 utils/rules.js)。
               规则编辑器就是 RangeRules 组件,两个页面长得一样、改哪边都一样。
@@ -180,6 +250,21 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
               <span className="map-layer-name">仅双牌</span>
             </button>
           </div>
+          {/* 分类型开关:不想被某一类打扰时单独关掉,不必整个关掉提醒。 */}
+          {[
+            { k: 'shiny', n: '异色/炫彩' },
+            { k: 'voice', n: '±100 满声' },
+            { k: 'other', n: '其他稀有' },
+          ].map(({ k, n }) => (
+            <div className="map-layer-row map-notify-dual-row" key={k}>
+              <button className={'map-layer-btn map-notify-dual-btn' + (wilds.notifyKind[k] ? ' on' : '')}
+                onClick={() => wilds.toggleNotifyKind(k)} disabled={!wilds.notify}
+                title={`${n} 出现/离开视野时是否提醒`}>
+                <span className="map-collect-ic">{wilds.notifyKind[k] && <IconCheck size={12} />}</span>
+                <span className="map-layer-name">{n}</span>
+              </button>
+            </div>
+          ))}
         </div>
         {/* 涂色:涂的是「野生宠刷新过的区域」,是上面那组的副产品,故紧挨着放。
             原先夹在跑图路线之后,中间隔一组就没人把它和野生宠联系起来。 */}

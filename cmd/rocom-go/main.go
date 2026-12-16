@@ -23,6 +23,8 @@ func main() {
 	skipSelf := flag.Bool("skip-self-ip", true, "忽略网卡自身 IP(单臂网关去重)。hy2/云代理模式下本机进程出站的游戏流量以本机 IP 为源,须设 false 才抓得到(启用 -hy2-addr 且未显式指定本项时会自动用 false)")
 	port := flag.Int("port", 8195, "游戏服务器端口")
 	addr := flag.String("addr", ":4939", "Web 服务监听地址")
+	noOpen := flag.Bool("no-open", true, "启动后不自动打开浏览器(默认不打开;需要自动打开时传 -no-open=false)")
+	noGUI := flag.Bool("nogui", false, "不开图形窗口,退回命令行模式(服务器/回放/排查时用)")
 	dbPath := flag.String("db", "rocom.db", "SQLite 数据库路径")
 	useTLS := flag.Bool("tls", false, "启用 HTTPS(自签证书;手机经局域网访问以满足屏幕常亮等需 secure context 的 API)")
 	certPath := flag.String("cert", "rocom-cert.pem", "TLS 证书路径(-tls 时不存在则自动生成自签证书)")
@@ -49,6 +51,15 @@ func main() {
 	smtpUser := flag.String("merchant-smtp-user", "", "远行商人订阅提醒的发件 QQ 邮箱地址(需开启 SMTP 并配合 -merchant-smtp-pass 授权码;空=订阅提醒不可用)")
 	smtpPass := flag.String("merchant-smtp-pass", "", "远行商人订阅提醒的发件 QQ 邮箱 SMTP 授权码(QQ 邮箱设置里生成,非登录密码;空=订阅提醒不可用)")
 	flag.Parse()
+
+	// -nogui 显式要求命令行模式;Windows 下默认开图形窗口。
+	if *noGUI {
+		setUseGUIMode(false)
+	}
+
+	// 日志同时落盘(exe 同目录 logs/):双击运行时黑窗口是唯一入口,窗口一关就查不到了。
+	// 放在 flag.Parse 之后,免得 -h 也去建目录。
+	defer setupLogging()()
 
 	// -skip-self-ip 是否被**显式**指定过:flag.Visit 只遍历命令行里真正出现过的 flag。
 	// 用于下面的「hy2 自动置 false」—— 显式传了就尊重用户的选择,不再自作主张。
@@ -87,6 +98,15 @@ func main() {
 	srv.SetGamePort(*port)
 	eng := capture.NewEngine(*port)
 	eng.Keys = st // 会话密钥持久化:抓包服务重启后继续解密仍存活的连接
+	// 把抓包健康数据接进 server,供 GET /api/health 自检:密钥失效/网卡选错这类问题
+	// 以前只能靠用户翻日志,现在页面上一句话就能看到该怎么办。
+	srv.SetCaptureStats(func() server.CaptureStats {
+		return server.CaptureStats{
+			Packets: capture.PacketSeen(),
+			NoKey:   eng.NoKeyDropped(),
+			BadKey:  eng.BadKeyDropped(),
+		}
+	})
 	for s := range strings.SplitSeq(*ignoreIPs, ",") {
 		if s = strings.TrimSpace(s); s == "" {
 			continue
@@ -126,6 +146,29 @@ func main() {
 	go pl.Run(eng)
 	if err := web.Listen(*addr); err != nil {
 		log.Fatalf("Web 服务失败: %v", err)
+	}
+	// 桌面双击场景:自动打开浏览器(-no-open 可关,回放/服务器部署时不想要)。
+	u := webURLFor(*addr, *useTLS)
+	if useGUIMode() {
+		// Windows 桌面版:开一个带「打开网页 / 重连游戏 / 退出」按钮和实时日志的窗口。
+		//
+		// ⚠️ 必须在**独立 goroutine** 里跑:窗口的消息循环会一直阻塞,若在这里同步调用,
+		// 后面的抓包引擎就永远起不来 —— 表现是「窗口有了、日志只有一条、什么数据都没有」
+		// (实测踩过)。窗口关闭时由它自己调 PostQuitMessage 并结束进程。
+		go func() {
+			if err := runGUI(u, !*noOpen); err != nil {
+				log.Printf("启动窗口失败: %v", err)
+			}
+		}()
+	}
+	// ⚠️ GUI 模式下浏览器由 runGUI 自己开(见 gui_windows.go 的 openOnStart),
+	// 这里不要再开一次 —— 两个独立 goroutine 各开一个窗口(实测「打开两个网页」)。
+	if !*noOpen && !useGUIMode() {
+		log.Printf("2 秒后自动打开浏览器: %s", u)
+		go func() {
+			time.Sleep(2 * time.Second)
+			openBrowser(u)
+		}()
 	}
 	if *hy2Addr != "" {
 		if !skipSelfSet && *skipSelf {
@@ -176,7 +219,7 @@ func main() {
 		// 横幅里显示什么,也决定失败时给出的错误信息 —— 容器部署下用户只有 docker logs 可看。
 		info, err := capture.ResolveIface(*iface)
 		if err != nil {
-			log.Fatalf("抓包失败: %v", err)
+			failCapture(err)
 		}
 		if info.Warn != "" {
 			log.Printf("警告: %s", info.Warn)
@@ -194,7 +237,7 @@ func main() {
 			}
 		}()
 		if err := eng.RunLive(info.Name, *skipSelf); err != nil {
-			log.Fatalf("抓包失败(需 root): %v", err)
+			failCapture(err)
 		}
 	default:
 		// 没给参数时按「实时抓包 + 自动选网卡」走:双击 exe 也能直接用,
@@ -203,16 +246,31 @@ func main() {
 		*iface = "auto"
 		info, err := capture.ResolveIface(*iface)
 		if err != nil {
-			log.Fatalf("抓包失败: %v", err)
+			failCapture(err)
 		}
 		if info.Warn != "" {
 			log.Printf("警告: %s", info.Warn)
 		}
 		printBanner(*port, *addr, *dbPath, *hy2Addr, *skipSelf, *useTLS, info)
 		if err := eng.RunLive(info.Name, *skipSelf); err != nil {
-			log.Fatalf("抓包失败: %v", err)
+			failCapture(err)
 		}
 	}
+}
+
+// failCapture 处理「抓包启动失败」。
+//
+// 命令行模式直接退出(控制台能看到错误);但 GUI 模式(双击 exe)没有控制台,
+// 直接 log.Fatalf 会让窗口一闪而逝、网页服务也一起消失 —— 用户只看到「网页用不了」,
+// 完全不知道是没装 Npcap、网卡没选对还是被防火墙挡了。故 GUI 模式下保留窗口与网页,
+// 把错误留在日志窗口里,网页的 /api/health 也会给出提示。
+func failCapture(err error) {
+	if useGUIMode() {
+		log.Printf("抓包启动失败: %v", err)
+		log.Printf("窗口和网页保持运行;请检查上面的错误(Npcap 是否安装、网卡是否选对)后重启程序。")
+		select {}
+	}
+	log.Fatalf("抓包失败: %v", err)
 }
 
 // printBanner 在开始抓包前打一段固定的配置摘要。

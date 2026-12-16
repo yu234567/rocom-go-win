@@ -65,6 +65,10 @@ const persist = (st) => {
 
 // 空数据的兜底常量:引用稳定,免得每次渲染都造一个新数组、连带打穿下游的 useMemo。
 const NO_PETS = { pets: [], allPets: [] }
+// 稀有精灵图标尺寸：默认 32px（普通宠 40px 的 80%），上限 208px（= 40 × 520%）。
+const RARE_PX_KEY = 'map.rareIconPx'
+const RARE_PX_DEFAULT = 32
+const RARE_PX_MAX = 208
 // useWildPets 管理野生宠物图层:订阅后端推送、按「开关 + 区间规则」筛出可绘制的标记。
 export function useWildPets(account) {
   // 后端一次给两份列表:稀有标记 pets 与普通野生宠 allPets(「全部野生」图层)。
@@ -117,6 +121,19 @@ export function useWildPets(account) {
     try { return localStorage.getItem(NOTIFY_DUAL_ONLY_KEY) === '1' } catch { return false }
   })
   const toggleNotifyDualOnly = () => setNotifyDualOnly((prev) => !prev)
+  // 提醒分类型开关(默认全开):异色炫彩 / 满声(±100) / 其他稀有。分类是为了让用户
+  // 关掉不关心的那类噪音,而不用整个关掉提醒。存 localStorage,与总开关分开。
+  const [notifyKind, setNotifyKind] = useState(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('map.wildNotifyKinds.v1') || 'null')
+      if (v && typeof v === 'object') return { shiny: v.shiny !== false, voice: v.voice !== false, other: v.other !== false }
+    } catch { /* 忽略 */ }
+    return { shiny: true, voice: true, other: true }
+  })
+  const toggleNotifyKind = (k) => setNotifyKind((prev) => ({ ...prev, [k]: !prev[k] }))
+  useEffect(() => {
+    try { localStorage.setItem('map.wildNotifyKinds.v1', JSON.stringify(notifyKind)) } catch { /* 同上 */ }
+  }, [notifyKind])
   useEffect(() => {
     try { localStorage.setItem(NOTIFY_DUAL_ONLY_KEY, notifyDualOnly ? '1' : '0') } catch { /* 同上 */ }
   }, [notifyDualOnly])
@@ -135,6 +152,14 @@ export function useWildPets(account) {
   const inViewRef = useRef(new Set())
   const goneNotifiedRef = useRef(new Set())
   const initedRef = useRef(false)
+  // notifyAllowed 按类型判断这只宠是否该提醒(分类开关):异色炫彩 / 满声(±100) / 其他。
+  // 归到「异色炫彩」优先于「满声」:一只既是异色又是满声的宠,按异色算(更稀有的那类)。
+  const notifyAllowed = (p) => {
+    const ks = p.kinds || []
+    if (ks.includes('shiny') || ks.includes('colorful')) return notifyKind.shiny
+    if (p.voice === 100 || p.voice === -100) return notifyKind.voice
+    return notifyKind.other
+  }
   useEffect(() => {
     // 空列表不参与「已见」结转:传送清屏、或这会儿确实一只都没有时,不能把已见集合清光 ——
     // 否则同一批宠下次推回来会被当成「新出现」,走回去一趟能把提醒重弹一遍。
@@ -154,7 +179,7 @@ export function useWildPets(account) {
     for (const p of pets) {
       if (p.stale && inViewRef.current.has(p.id) && isPrecious(p) && !goneNotifiedRef.current.has(p.id)) {
         goneNotifiedRef.current.add(p.id)
-        fireWildNotify(p, rangeRules, '离开视野')
+        if (notifyAllowed(p)) fireWildNotify(p, rangeRules, '离开视野')
       }
       if (!p.stale) inViewRef.current.add(p.id)
       else inViewRef.current.delete(p.id)
@@ -168,15 +193,15 @@ export function useWildPets(account) {
       // 只要有提醒开关就一定响——它太稀有,不能被任何子筛选拦住。
       const ks = p.kinds || []
       if (ks.includes('shiny') || ks.includes('colorful')) {
-        fireWildNotify(p, rangeRules)
+        if (notifyAllowed(p)) fireWildNotify(p, rangeRules)
         continue
       }
       // 其余类别:先过 wildShown(地图上画得出环的才算稀有宠),再过「仅双牌」。
       if (!wildShown(p, on, rangeRules, dual)) continue
       if (notifyDualOnly && !isDualMedal(p, rangeRules)) continue
-      fireWildNotify(p, rangeRules)
+      if (notifyAllowed(p)) fireWildNotify(p, rangeRules)
     }
-  }, [pets, notify, notifyDualOnly, on, rangeRules, dual])
+  }, [pets, notify, notifyDualOnly, on, rangeRules, dual, notifyKind])
 
   // 后端每次成员/状态变化都推全量列表(实体进出 AOI 是低频事件),直接替换即可。
   // pets = 稀有标记(异色/炫彩/污染等),allPets = 普通野生宠(「全部野生」图层)。
@@ -212,6 +237,19 @@ export function useWildPets(account) {
 
   const toggleDual = () => setDual((prev) => !prev)
   const toggleHideStale = () => setHideStale((prev) => !prev)
+  // 稀有精灵（异色/炫彩/±100 满声）图标尺寸：默认 32px（普通 40px 的 80%），
+  // 每次 ±4px，上限 208px（= 40px 的 520%）。存在 localStorage。
+  const [rarePx, setRarePx] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem(RARE_PX_KEY) || '', 10)
+      return Number.isFinite(v) && v >= 16 && v <= RARE_PX_MAX ? v : RARE_PX_DEFAULT
+    } catch { return RARE_PX_DEFAULT }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(RARE_PX_KEY, String(rarePx)) } catch { /* 忽略 */ }
+  }, [rarePx])
+  const growRarePx = () => setRarePx((v) => Math.min(RARE_PX_MAX, v + 4))
+  const shrinkRarePx = () => setRarePx((v) => Math.max(16, v - 4))
   const toggleKeepPrecious = () => setKeepPrecious((prev) => !prev)
 
   // 双牌开关变化时联动「仅双牌时提醒」:开 → 自动勾选(一步到位「只看双牌 + 只提醒双牌」);
@@ -285,6 +323,8 @@ export function useWildPets(account) {
     dual, toggleDual,
     hideStale, toggleHideStale,
     keepPrecious, toggleKeepPrecious,
+    rarePx, growRarePx, shrinkRarePx,
     notify, toggleNotify, notifyDualOnly, toggleNotifyDualOnly,
+    notifyKind, toggleNotifyKind,
   }
 }

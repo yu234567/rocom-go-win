@@ -68,7 +68,6 @@
               "weightKg": "float"
             }
           },
-          "evo": "int",
           "father": {
             "confId": "int",
             "gender": "str",
@@ -424,6 +423,13 @@
             "talentLv": "int",
             "value": "int"
           },
+          "eggGroups": [
+            {
+              "desc": "str",
+              "id": "int",
+              "name": "str"
+            }
+          ],
           "gender": "str",
           "gid": "int",
           "heightM": "float",
@@ -845,6 +851,13 @@
         "talentLv": "int",
         "value": "int"
       },
+      "eggGroups": [
+        {
+          "desc": "str",
+          "id": "int",
+          "name": "str"
+        }
+      ],
       "gender": "str",
       "gid": "int",
       "heightM": "float",
@@ -967,6 +980,13 @@
             "talentLv": "int",
             "value": "int"
           },
+          "eggGroups": [
+            {
+              "desc": "str",
+              "id": "int",
+              "name": "str"
+            }
+          ],
           "gender": "str",
           "gid": "int",
           "heightM": "float",
@@ -1541,6 +1561,7 @@
           "lv": "int",
           "mutation": "int",
           "n": "str",
+          "stale": "bool",
           "u": "float",
           "v": "float",
           "voice": "int",

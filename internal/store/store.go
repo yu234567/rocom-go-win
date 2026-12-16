@@ -286,6 +286,16 @@ CREATE TABLE IF NOT EXISTS star_state (
   state INTEGER, updated_at INTEGER,
   PRIMARY KEY(account, refresh_id)
 );
+-- 采集物的「采到过」记录,按**世界**区分。
+--
+-- 为什么不复用 star_state:采集物该记的是「这个世界这个点被采了」,不是「我采过」——
+-- 在别人世界采的若写进自己的行,自己世界的同 id 刷新点会莫名变灰。
+-- world_owner = 那个世界的房主 uin(自己世界就是自己),取自 0x02d9 的 owner_uin。
+CREATE TABLE IF NOT EXISTS gather_picked (
+  account TEXT NOT NULL, world_owner TEXT NOT NULL, refresh_id INTEGER,
+  picked_at INTEGER,
+  PRIMARY KEY(account, world_owner, refresh_id)
+);
 -- 服务器口径的按区域收集进度(进场景包下发);区域收满即可整片隐藏,无需逐点走到。
 CREATE TABLE IF NOT EXISTS star_zone (
   account TEXT NOT NULL, camp INTEGER, npc_id INTEGER,

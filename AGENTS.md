@@ -153,3 +153,24 @@ Windows 原生抓包：`rocom-go-parse/capture/capture_windows.go` 用 Npcap 实
 
   前端由 `web/vite.config.js` 构建时读入并注入(顶栏显示 `v4.0.0`),
   故只改这一个文件,改完 `cd web && npm run build` 让 embed 产物带上新版本。
+
+## 本地测试「启动 exe」的铁律(踩过很多次的坑)
+
+`D:\rocom-go成品\rocom-go.exe` 固定监听 **4939**。用户对它的使用方式是**双击启动**,
+而端口被占时新进程会直接退出、表现为「双击没反应」——用户看不出是端口冲突。
+
+因此本地做任何端到端验证(Playwright、curl `/api/*`、手工点页面)**都必须**:
+
+1. **先自己启动**:`Start-Process` 起 exe,等 8~10 秒直到 `/api/*` 能通;
+2. 验证做完**立刻停掉自己起的那一个**,并确认端口已释放:
+
+   ```powershell
+   Get-Process | Where-Object { $_.ProcessName -match 'rocom' } | Stop-Process -Force
+   Start-Sleep -Seconds 3
+   Get-NetTCPConnection -LocalPort 4939 -State Listen -ErrorAction SilentlyContinue
+   ```
+
+3. **不要把「起好的 exe」留给用户测**:那样用户再去双击就会失败,而且他并不知道
+   后台还挂着一个。测完就停,让用户自己双击。
+
+另外**不要用 `-WindowStyle Hidden`** 把黑窗口藏起来:用户要看日志,那是他唯一的排查入口。

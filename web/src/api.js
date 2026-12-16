@@ -466,6 +466,21 @@ function syncStream() {
       try { fn({ type: 'stream-open' }) } catch { /* 单个订阅者出错不牵连其它 */ }
     }
   }
+  // 服务端重启(exe 重开)或网络抖动导致 SSE 断开时,浏览器会自行重连,但**只对
+  // 网络错误有效**;服务端正常关闭/4xx 时 EventSource 会进入 CLOSED 永久不再连,
+  // 表现就是「exe 重启后网页一直停在旧数据,必须手动刷新」。这里兜底:
+  // 连接一旦关闭,隔一会儿重建一条,重连成功后 onopen 会触发各页补拉快照。
+  es.onerror = () => {
+    if (!es || subs.size === 0) return
+    if (es.readyState !== EventSource.CLOSED) return // CONNECTING 时交给浏览器自己重试
+    const dead = es
+    setTimeout(() => {
+      if (es !== dead || subs.size === 0) return // 已被别的路径重建
+      esKey = ''          // 强制 syncStream 重建
+      es = null
+      syncStream()
+    }, 3000)
+  }
 }
 
 // subscribe 订阅一类 SSE 消息,返回取消函数(幂等)。
@@ -780,3 +795,48 @@ export function deleteAccount(account, pin) {
     return r.json()
   })
 }
+
+// —— 服务探活:exe 重启后自动恢复,不用手动刷页 ——
+//
+// 背景:SSE 断开后浏览器通常会自动重连,但**exe 重启**时服务端是正常关闭连接,
+// EventSource 可能进入 CLOSED 永久不再连;而 syncStream 只在订阅者数量变化时才重建,
+// 于是页面会一直停在旧数据上,用户必须手动刷新(反复出现的抱怨)。
+// 这里每 5 秒轻量探一次 /api/health:探测成功而此前失败 → 说明服务刚回来,
+// 主动重建 SSE 并让所有订阅者补拉一次快照(与 stream-open 同一条路径)。
+let healthTimer = null
+let healthWasDown = false
+let healthBusy = false // 上一次探测还没回来就不再发新的,避免服务无响应时请求堆积
+
+function startHealthWatch() {
+  if (healthTimer) return
+  healthTimer = setInterval(async () => {
+    if (healthBusy) return
+    healthBusy = true
+    try {
+      // 带超时:服务没起来时 fetch 可能一直挂着,不设上限会把连接占满。
+      const ac = new AbortController()
+      const to = setTimeout(() => ac.abort(), 3000)
+      const r = await fetch('/api/health', { cache: 'no-store', signal: ac.signal })
+      clearTimeout(to)
+      if (!r.ok) throw new Error('bad status')
+      if (healthWasDown) {
+        healthWasDown = false
+        // 服务刚恢复:强制重建 SSE(esKey 清空),重连成功的 onopen 会触发各页补拉。
+        if (es) { es.close(); es = null }
+        esKey = ''
+        syncStream()
+        // 兜底再广播一次 stream-open:有些页面只在订阅时注册 onOpen 回调,
+        // 而这里重建的连接可能早于它们,补一次不会有害(只是重拉一次快照)。
+        for (const fn of [...subs]) {
+          try { fn({ type: 'stream-open' }) } catch { /* 忽略 */ }
+        }
+      }
+    } catch {
+      healthWasDown = true
+    } finally {
+      healthBusy = false
+    }
+  }, 5000)
+}
+
+if (typeof window !== 'undefined') startHealthWatch()

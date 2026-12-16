@@ -161,6 +161,18 @@
     "talentLv": 5,
     "value": 180
   },
+  "eggGroups": [
+    {
+      "desc": "不定形",
+      "id": 12,
+      "name": "魔力"
+    },
+    {
+      "desc": "怪兽",
+      "id": 2,
+      "name": "巨灵"
+    }
+  ],
   "gender": "♂",
   "gid": 1001,
   "heightM": 1.8,

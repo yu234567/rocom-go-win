@@ -81,6 +81,46 @@ func newWildTracker(res int32) *wildTracker {
 	return &wildTracker{pets: map[uint64]*wildPet{}, all: map[uint64]*wildPet{}, res: res}
 }
 
+// keepPreciousWilds 同场景传送时调用:清掉普通标记,把**稀有**标记(异色/炫彩/±100 满声)
+// 转成「已离开视野」灰点保留。
+//
+// 为什么:玩家常为抓某只满声个体跑图,传送一下回来就找不到会很麻烦。灰点已有
+// wildStaleTTL(4h)兜底过期,不会无限堆积;而普通宠满地都是,留着只会糊屏。
+// 与 resetWilds 的区别只在于「留不留稀有的」。
+func (p *Pipeline) keepPreciousWilds(conn, acc string, now time.Time) {
+	cs := p.conns[conn]
+	if cs == nil || cs.wilds == nil {
+		return
+	}
+	ts := cs.wilds
+	// 普通通道:只留稀有的,其余删掉。
+	for id, w := range ts.pets {
+		if !p.isPreciousWild(w) {
+			delete(ts.pets, id)
+			continue
+		}
+		if !w.left {
+			w.left = true
+			w.seenAt = now
+		}
+	}
+	// 「全部野生」通道是普通宠的降级源,同场景传送后整份清空即可(稀有的在上面的 pets 里)。
+	ts.all = map[uint64]*wildPet{}
+	cs.wildsDirtyAt = time.Time{}
+	p.pushWilds(conn, acc, now)
+}
+
+// isPreciousWild 判断一只野生标记是否属于「值得留着找」的稀有:异色/炫彩/±100 满声。
+func (p *Pipeline) isPreciousWild(w *wildPet) bool {
+	if w == nil {
+		return false
+	}
+	if w.glassType != gamedata.GlassNull || w.mutation&scene.MutationShiny != 0 {
+		return true
+	}
+	return w.voice == 100 || w.voice == -100
+}
+
 // wildKinds 返回该实体命中的类别键;一只可同时命中多类。前端 WILD_LAYERS 的每个开关
 // 覆盖其中一个或多个(异色/炫彩合成一个开关),悬浮提示则仍按这里的细粒度分开说。
 func (p *Pipeline) wildKinds(a scene.NpcActor) []string {

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"log"
 	"math"
 	"time"
 
@@ -40,6 +41,20 @@ func (p *Pipeline) handleScene(m capture.Message, acc string) bool {
 		// (见 onNpcInteract),认不出采集物,故这里单独再记一次(见 gathers.go 的
 		// noteGatherPick:果树采完服务器不撤实体,靠奖励确认后才撤标记)。
 		p.noteGatherPick(m.Session, m.AppBody, m.Time)
+	case m.Direction == gcp.C2S && m.Opcode == scene.OpEndThrowReq:
+		// 丢精灵采集没有 0x0137,只有这条投掷结束包;它带着「打到了哪些 NPC」,
+		// 是唯一能精确知道采的是哪一个实体的地方(见 noteThrowTargets)。
+		p.noteThrowTargets(m.Session, m.AppBody, m.Time)
+	case m.Direction == gcp.S2C && m.Opcode == scene.OpApplyVisitResultNotify:
+		// 进入/离开他人世界:采集物的「采到过」按**世界**记(见 connState.worldOwner)。
+		// 在别人世界采的写进那个世界,不污染自己的进度。
+		if owner, ok := scene.ParseVisitOwner(m.AppBody); ok {
+			p.conn(m.Session).worldOwner = owner
+			log.Printf("进入其他玩家世界:%s", owner)
+		} else {
+			p.conn(m.Session).worldOwner = ""
+			log.Printf("回到自己的世界")
+		}
 	case m.Direction == gcp.S2C && m.Opcode == scene.OpBattleFinishNotify:
 		p.onBattleFinish(m.Session, acc, m.AppBody, m.Time)
 		p.onBattleEnd(m, acc) // 同一条结算消息:那边管野怪标记,这边管玩家状态
@@ -69,6 +84,8 @@ func (p *Pipeline) onEnterScene(m capture.Message, acc string) {
 	}
 	if _, res, room, ok := scene.ParseEnterScene(m.AppBody); ok {
 		cs := p.conn(m.Session)
+		// prevRes:赋值前的场景 id,用于判断「是不是同场景」。
+		prevRes := cs.res
 		cs.res, cs.room = res, room
 		p.st.SaveSessionScene(m.Session, res, room) // 落盘供重启恢复
 		p.leaveHome(m.Session, acc, res)            // 出了家园就撤掉小窝图层
@@ -77,8 +94,17 @@ func (p *Pipeline) onEnterScene(m capture.Message, acc string) {
 		p.resetAreas(m.Session)
 		// 星星观测态按场景重置:上个场景的实体不算数。周边实体快照(0x014a)随后才到。
 		cs.stars = newStarTracker(res)
-		cs.wildSeen = nil                         // 涂地跟踪的实体同样按场景清零(见 paintSeen)
-		p.resetWilds(m.Session, acc, res, m.Time) // 野生宠物标记同理(换场景整份作废,推空列表清屏)
+		cs.wildSeen = nil // 涂地跟踪的实体同样按场景清零(见 paintSeen)
+		// 野生宠物标记:跨场景整份作废;**同场景**(传送回本图)只清普通宠,
+		// 把稀有(异色/炫彩/±100)转成「已离开视野」灰点留着 —— 玩家常为抓某只
+		// 满声个体跑图,传送一下回来就找不到会很麻烦。
+		// ⚠️ 传送实际走的是这条 EnterSceneRsp 分支,判断必须放这里才生效。
+		if cs.wilds != nil && cs.wilds.res == res && prevRes == res {
+			p.keepPreciousWilds(m.Session, acc, m.Time)
+			cs.wilds.res = res
+		} else {
+			p.resetWilds(m.Session, acc, res, m.Time)
+		}
 		// 采集物是「此刻有」的实时态,整份作废而非置灰(留着就是一屏指向别处的假标记,
 		// 见 resetGathers)。
 		p.resetGathers(m.Session, acc, res, m.Time)
@@ -99,6 +125,9 @@ func (p *Pipeline) onTeleport(m capture.Message, acc string) {
 	if uin := scene.ParseSelfUin(m.AppBody, scene.SelfInfoInTeleport); uin != 0 {
 		cs.selfUin = uin
 	}
+	// prevRes 必须在赋值前记下:下面判断「同场景传送」要和旧场景比,
+	// 赋值之后两者永远相等,判断就失效了。
+	prevRes := cs.res
 	cs.res, cs.room = tp.ResID, tp.Room
 	p.st.SaveSessionScene(m.Session, tp.ResID, tp.Room)
 	p.leaveHome(m.Session, acc, tp.ResID) // 传送走了就撤掉小窝图层(进家园时由快照重建)
@@ -106,9 +135,15 @@ func (p *Pipeline) onTeleport(m capture.Message, acc string) {
 	cs.wildSeen = nil // 同上:涂地跟踪的实体也作废
 	cs.pos = tp.Pos   // 落点即当前位置:落地快照里的宠物就从这儿起画走廊
 	// 传送落地后 AOI 全换:旧标记一律作废(同场景内传送也不再留灰点,见 resetWilds)。
-	p.resetWilds(m.Session, acc, tp.ResID, m.Time)
-	// 采集物同理整份作废(它是「此刻有」的实时态,留着就是一屏指向别处的假标记,
-	// 见 resetGathers)。
+	// 同场景传送例外:保留稀有的「最后所见」,其余清掉(见 keepPreciousWilds)。
+	if cs.wilds != nil && cs.wilds.res == tp.ResID && prevRes == tp.ResID {
+		p.keepPreciousWilds(m.Session, acc, m.Time)
+	} else {
+		p.resetWilds(m.Session, acc, tp.ResID, m.Time)
+	}
+	// 采集物整份作废:它是「此刻有」的实时态,传送后旧位置的东西一律不再可信,
+	// 留着就是一屏指向别处的假标记(与 v4.6.0 行为一致)。
+	// 落点周围的实体要等服务器的 0x0414 增量补上来,那部分不由我们控制。
 	p.resetGathers(m.Session, acc, tp.ResID, m.Time)
 	pos := p.buildPos(cs, acc, tp.ResID, tp.Room, scene.MoveReq{
 		Pos: tp.Pos, Yaw: tp.Yaw, StopMove: true, SceneCfgID: tp.CfgID,

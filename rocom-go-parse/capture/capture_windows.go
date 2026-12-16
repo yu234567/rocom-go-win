@@ -5,6 +5,7 @@ package capture
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"strings"
 	"time"
@@ -21,8 +22,32 @@ type IfaceInfo struct {
 	Warn string
 }
 
+// defaultRouteIP 返回默认路由出口使用的本机 IPv4。
+//
+// 用 UDP「连接」一个公网地址查路由表 —— 不会真的发包,也不需要管理员权限。
+// 换到 WiFi / 多网卡设备时,不能按枚举顺序挑「第一张有 IPv4 的物理网卡」:
+// 笔记本可能同时有 WiFi、没插网线的以太网(残留 169.254 地址)、甚至 VPN 虚拟网卡
+// 排在前面,选错就会抓不到游戏流量(网页一直显示「抓包状态异常」)。
+func defaultRouteIP() netip.Addr {
+	c, err := net.Dial("udp4", "223.5.5.5:53")
+	if err != nil {
+		return netip.Addr{}
+	}
+	defer c.Close()
+	ua, ok := c.LocalAddr().(*net.UDPAddr)
+	if !ok || ua.IP == nil {
+		return netip.Addr{}
+	}
+	ip, ok := netip.AddrFromSlice(ua.IP.To4())
+	if !ok {
+		return netip.Addr{}
+	}
+	return ip
+}
+
 // ResolveIface 在 Windows 上用 Npcap 枚举网卡。
-// name 为空或 "auto" 时自动选第一张有 IP 的物理网卡(排除回环)。
+// name 为空或 "auto" 时优先选**默认路由出口 IP** 所在网卡;找不到再退回
+// 「第一张有非链路本地 IPv4 的物理网卡」(排除回环/虚拟网卡)。
 func ResolveIface(name string) (IfaceInfo, error) {
 	explicit := name != "" && name != "auto"
 
@@ -43,13 +68,24 @@ func ResolveIface(name string) (IfaceInfo, error) {
 		return IfaceInfo{}, fmt.Errorf("网卡 %q 不存在。%s", name, ifaceCandidatesWin(devs))
 	}
 
+	// auto: 先按默认路由出口 IP 精确匹配 —— WiFi / 多网卡 / VPN 环境下最可靠。
+	if want := defaultRouteIP(); want.IsValid() {
+		for _, d := range devs {
+			for _, ip := range devIPs(d) {
+				if ip.Unmap() == want {
+					return IfaceInfo{Name: d.Name, IPs: devIPs(d), Auto: true}, nil
+				}
+			}
+		}
+	}
+
 	// auto: 选第一张有非回环 IPv4 的**物理**网卡。
 	// 先排除虚拟网卡(描述/名字带 Hyper-V、WSL、vEthernet、Virtual 等 —— WSL 的
 	// vEthernet 也有非回环 IPv4,排在物理网卡前面时会把 auto 带偏,结果抓不到游戏流量)。
 	// 若全是虚拟网卡(例如容器/特殊环境),退回原来的"第一张有 IPv4 的"。
 	has4 := func(d pcap.Interface) bool {
 		for _, ip := range devIPs(d) {
-			if ip.Is4() && !ip.IsLoopback() {
+			if ip.Is4() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
 				return true
 			}
 		}
@@ -123,6 +159,8 @@ func (e *Engine) RunLive(iface string, skipSelf bool) error {
 		return fmt.Errorf("打开网卡 %q 失败(需管理员权限 + Npcap): %w", iface, err)
 	}
 	defer handle.Close()
+	// 给「重连游戏」准备一个独立的写句柄(与抓包读句柄分开)。
+	setRstHandle(iface)
 
 	// 只抓游戏端口,减少负载(Npcap 的 BPF 过滤)
 	filter := fmt.Sprintf("tcp port %d", e.Port)

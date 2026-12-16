@@ -1,6 +1,10 @@
 /* App 壳:顶栏导航(桌面)/底部 tab(移动)/内容区。 */
 
 .app { display: flex; flex-direction: column; min-height: 100%; }
+/* ⚠️ 地图页必须让 .app 有**确定高度**(height 而非 min-height):否则 .content 的 flex:1
+   撑不满,地图的 .map-vp 会塌成内容高度,下方露出整块黑底。仅地图页这样设,
+   其它页面保持 min-height 才能正常滚动(内容超高时要能滚)。 */
+.app:has(.map-page) { height: 100%; }
 
 /* ---- 顶栏 ----
    backdrop-filter 会创建层叠上下文:内部二级菜单等的 z-index 只在本栏内生效,

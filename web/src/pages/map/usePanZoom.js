@@ -46,18 +46,42 @@ export function usePanZoom(onTap) {
     return () => ro.disconnect()
   }, [vpEl])
 
+  // 「铺满视口」的最小缩放 = 长边 / 短边。
+  //
+  // 为什么必须在**state**这一层校正,而不是在绘制时临时取 max:
+  // 绘制(RAF 的 translate3d)与 DOM 尺寸(React 渲染的 mapPx)必须用同一个缩放值。
+  // 若只在一边兜底,滚动那一刻 setZoom 尚未重渲染、DOM 还是旧尺寸,而 RAF 已按新值
+  // 算位移 —— 画面先错位露出黑边,等下一次渲染才「回弹」正常(用户实测的正是这个)。
+  // 这里直接把 zoom 校正掉,两边读到的就永远是同一个值。
+  const minFitZoom = vp.w && vp.h ? Math.max(ZOOM_MIN, Math.max(vp.w, vp.h) / Math.min(vp.w, vp.h)) : ZOOM_MIN
+  useLayoutEffect(() => {
+    if (zoom < minFitZoom) setZoom(minFitZoom)
+  }, [zoom, minFitZoom])
+
   // 以视口某点(px,py,相对视口左上)为锚缩放:保持该点下的地图坐标不动。
   const zoomAround = useCallback((factor, px, py) => {
     const { zoom: z, vp: v } = stRef.current
     const f = focusRef.current
-    const nz = clamp(z * factor, ZOOM_MIN, ZOOM_MAX)
+    // 最小缩放必须让**地图铺满整个视口**,否则缩小时长边方向会露出黑边(横屏尤其明显:
+    // 地图边长按短边算,视口 1200×800 时 zoom=1 只有 800×800,左右各空 200px)。
+    // 铺满条件:短边 × zoom ≥ 长边 ⇒ zoom ≥ 长边/短边。故最小缩放取二者较大值。
+    const minZoomFitted = v.w && v.h ? Math.max(ZOOM_MIN, Math.max(v.w, v.h) / Math.min(v.w, v.h)) : ZOOM_MIN
+    const nz = clamp(z * factor, minZoomFitted, ZOOM_MAX)
     if (nz === z || !v.w) return
     const base = Math.min(v.w, v.h)
+    // 锚点缩放:鼠标下那一点在地图坐标系里的位置前后不变。
+    //   先求当前鼠标点对应的归一化地图坐标 mapU/mapV(用**当前** z);
+    //   再反解出「缩放后仍让该点落在同一屏幕位置」所需的 focus。
+    // 注意 force 一定要落在 [0,1]:focus 越界时地图会被推出视口,露出黑底
+    // (用户实测滚轮缩小后下方整块黑,就是 focus.v 漂成负数所致)。
     const mapU = f.u + (px - v.w / 2) / (base * z)
     const mapV = f.v + (py - v.h / 2) / (base * z)
     setFollow(false)
     setZoom(nz)
-    focusRef.current = { u: mapU - (px - v.w / 2) / (base * nz), v: mapV - (py - v.h / 2) / (base * nz) }
+    focusRef.current = {
+      u: clamp(mapU - (px - v.w / 2) / (base * nz), 0, 1),
+      v: clamp(mapV - (py - v.h / 2) / (base * nz), 0, 1),
+    }
   }, [])
 
   const ptrs = useRef(new Map())

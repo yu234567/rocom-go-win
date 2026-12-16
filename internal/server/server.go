@@ -46,6 +46,9 @@ type Server struct {
 	online   *onlineTracker // 账号在线状态(自带锁,见 state.go)
 	accounts *acctResolver  // 请求→账号推导(自带锁与 5s 缓存,见 state.go)
 
+	// captureStats:抓包引擎健康快照的来源(见 SetCaptureStats)。
+	captureStats func() CaptureStats
+
 	adminMu    sync.Mutex
 	adminToken string // 管理员会话令牌;服务重启后失效需重新登录
 
@@ -175,6 +178,27 @@ func (s *Server) SetWebServer(w *webServer) { s.web = w }
 // main 在开始监听之前调用;不调也不会出错(生成时回落到 hy2.DefaultGamePort)。
 func (s *Server) SetGamePort(p int) { s.gamePort = p }
 
+// CaptureStats 是抓包引擎的健康快照,供 /api/health 自检用。
+type CaptureStats struct {
+	Packets uint64 `json:"packets"`
+	NoKey   int    `json:"noKeyDropped"`
+	BadKey  int    `json:"badKeyDropped"`
+}
+
+// SetCaptureStats 注入抓包统计的来源(main 里把 capture.Engine 的方法接进来)。
+//
+// 用回调而不是直接持有 *capture.Engine:server 不该依赖抓包实现,
+// 而且离线回放等场景根本没有 Engine。
+func (s *Server) SetCaptureStats(fn func() CaptureStats) { s.captureStats = fn }
+
+// CaptureStats 返回最近一次抓包健康快照(未注入时全 0)。
+func (s *Server) CaptureStats() CaptureStats {
+	if s.captureStats == nil {
+		return CaptureStats{}
+	}
+	return s.captureStats()
+}
+
 // OpcodeName 返回 opcode 的可读名称。
 func (s *Server) OpcodeName(op uint16) string {
 	if n, ok := s.opcodeNames[op]; ok {
@@ -226,6 +250,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/admin/inject-wild", s.handleAdminRevokeInject)
 	s.mux.HandleFunc("POST /api/admin/inject-flower", s.handleAdminInjectFlower)
 	s.mux.HandleFunc("GET /api/position", s.handlePosition)
+	// 自检:密钥/账号/场景哪一环没通,直接给一句可执行的提示(见 api_map.go 的 handleHealth)。
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/pois", s.handlePois)
 	s.mux.HandleFunc("GET /api/gathers", s.handleGathers)
 	s.mux.HandleFunc("GET /api/wildpets", s.handleWildPets)

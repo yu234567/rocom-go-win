@@ -14,6 +14,13 @@ import (
 //go:embed data/names.json
 var namesJSON []byte
 
+// 采集物白名单 + 刷新点映射(由 scripts/gen_gather_map.py 从游戏 pak 生成)。
+// 它比 POI 点位表更全:4856 个刷新行 vs 点位表里只有 3766 个 ——
+// 只看点位表会让「点位表没收录的采集物」在实时图层里整个消失。
+//
+//go:embed data/gather_map.json
+var gatherMapJSON []byte
+
 // 宠物图片(webp,由 scripts/gen_images.py 从 FModel PNG 转出);未生成时仅含占位 .gitkeep。
 //
 //go:embed all:data/img
@@ -75,6 +82,21 @@ type DB struct {
 	// 建索引而非遍历 pois:实体进出 AOI 是每秒若干条的突发(实测一份 57s 的 pcap 里
 	// 采集物 enter 就有 53 条),每条都线性扫 4226 个点位太浪费。
 	gatherByR map[int32]POI
+	// gatherNpc:游戏自己标记为「可采集」的 NPC id 集合(traverse_data_type==2)。
+	// 实体带 npc_content_cfg_id,命中这里就认作采集物 —— 不依赖 POI 点位表是否收录了该刷新点。
+	gatherNpc map[int32]bool
+	// gatherName:刷新点 id -> 品种名(来自 gather_map.json,比点位表全)。
+	gatherName map[int32]string
+	// gatherIcon:刷新点 id -> 品种图标资产名(同上来源)。
+	gatherIcon map[int32]string
+	// gatherByItem:物品 id(采这棵会掉的那件东西) -> 该场景采集物点位列表。
+	// 采摘确认时用掉落物品反推「采的是哪一棵」:密集区域最近两点只隔 1.0m,
+	// 光按距离认必错,先用品种把候选收窄才靠谱。场景 res 不一致的点位不收。
+	gatherByItem map[uint32]map[string][]POI
+	// gatherLayerIcon:采集物总图层的兜底图标(原始文件名,POIIcon 拼 worldmap/…)。
+	// splitGatherKinds 会把总图层拆成 gather:<品种> 后把它从 poiKinds 里移除,
+	// 故单独存一份,见 GatherLayerIcon。
+	gatherLayerIcon string
 	// 精灵蛋与家园小窝(见 docs/data.md 3.6):
 	eggConf    map[uint32]EggConf // 物种 conf_id -> 蛋自身的身高体重区间与孵化时长
 	eggItems   map[uint32]EggItem // 背包蛋物品 id -> 显示名/物种/图标/品质
@@ -353,55 +375,128 @@ func Load() (*DB, error) {
 			}
 		}
 	}
+	// 采集物按**品种拆成独立图层**:当前场景 43 个品种、3685 个点位,整层开关要么全不画、
+	// 要么糊满全图,实际没法用。拆成 `gather:<品种名>` 后每个品种单独开关(见 splitGatherKinds)。
+	var gatherLayerIcon string
+	for _, k := range raw.POIKinds {
+		if k.K == gatherKind {
+			gatherLayerIcon = k.Icon
+		}
+	}
+	// 注意:POIKind.Icon 存的是**原始文件名**(由 POIIcon 拼 worldmap/<原名>.webp)。
+	// 这里必须传回原名,传完整路径会让 POIIcon 拼成 worldmap/worldmap/xxx.webp.webp,
+	// 图层图标就全空(实测发现)。
+	splitKinds, splitPois := splitGatherKinds(raw.POIKinds, pois, func(n string) string {
+		if iconPathOf(imgFiles, n) == "" {
+			return ""
+		}
+		return n
+	})
+	// 把 gather_map.json 里「点位表没收录、但有坐标」的采集物补进候选点图层。
+	//
+	// 实测点位表只覆盖 43 个品种(3685 点),而游戏里实际有 67 个品种(4856 个刷新行)——
+	// 缺的 30 个里有尺寸/季节变体(小中大黑晶琉璃、可可果树-秋天版…),也有全新品种
+	// (蝠蝶兰/魔菇/毒笼草…)。它们的坐标在 AREA_CONF 里(经 NPC_REFRESH_CONTENT_CONF
+	// 的 refresh_param 关联),补进来后「全部采集物」图层才完整、也才有可勾的图层。
+	splitKinds, splitPois = mergeExtraGatherPOIs(splitKinds, splitPois, gatherMapJSON)
+	// 采集物点位按「掉落物品 id」建索引(见 DB.gatherByItem 的说明)。
+	gatherByItem := map[uint32]map[string][]POI{}
+	for resID, list := range splitPois {
+		idx := map[string][]POI{}
+		for _, p := range list {
+			if !IsGatherKind(p.K) || p.I == "" {
+				continue
+			}
+			idx[p.I] = append(idx[p.I], p)
+		}
+		if len(idx) > 0 {
+			gatherByItem[resID] = idx
+		}
+	}
+	// 采集物白名单与刷新点映射:比 POI 点位表全(4856 vs 3766 个刷新点),
+	// 用于「这是不是采集物」的判断 —— 只看点位表会漏掉未收录的刷新点。
+	gatherNpc := map[int32]bool{}
+	gatherName := map[int32]string{}
+	// gatherIcon:刷新点 id -> 品种图标资产名(与 POI.I 同口径,由 BAG_ITEM_CONF 同名物品取得)。
+	// 点位表没收的品种靠它出图,否则前端只能画一个说不清是什么的圆点。
+	gatherIcon := map[int32]string{}
+	var gm struct {
+		NpcIDs  []int32 `json:"npc_ids"`
+		Refresh map[string]struct {
+			N  string `json:"n"`
+			NP int32  `json:"npc"`
+			I  string `json:"i"`
+		} `json:"refresh"`
+	}
+	if err := json.Unmarshal(gatherMapJSON, &gm); err == nil {
+		for _, id := range gm.NpcIDs {
+			gatherNpc[id] = true
+		}
+		for rid, v := range gm.Refresh {
+			n, err := strconv.ParseInt(rid, 10, 32)
+			if err == nil {
+				gatherName[int32(n)] = v.N
+				if v.I != "" {
+					gatherIcon[int32(n)] = texName(v.I)
+				}
+			}
+		}
+	}
+
 	return &DB{
-		scenes:         raw.Scenes,
-		sceneDefRes:    raw.SceneDefaultRes,
-		sceneRes:       raw.SceneRes,
-		maps:           maps,
-		hdMaps:         hdMaps,
-		layers:         layers,
-		poiKinds:       raw.POIKinds,
-		pois:           pois,
-		gatherByR:      gatherByR,
-		zones:          raw.Zones,
-		species:        raw.Species,
-		models:         raw.Models,
-		nature:         raw.Nature,
-		skillDamType:   raw.SkillDamType,
-		talentRate:     raw.TalentRate,
-		partnerMark:    raw.PartnerMark,
-		speciality:     raw.Speciality,
-		medal:          raw.Medal,
-		opcodes:        opcodes,
-		natureEffect:   raw.NatureEffect,
-		filterIcons:    raw.FilterIcons,
-		bloodIcons:     raw.BloodIcons,
-		bloodNames:     raw.BloodNames,
-		medalIcons:     raw.MedalIcons,
-		staticIcons:    raw.StaticIcons,
-		images:         raw.Images,
-		imageBase:      imageBase,
-		petbase:        petbase,
-		petNames:       petNames,
-		eggGroup:       eggGroup,
-		npcPets:        npcPets,
-		npcBosses:      npcBosses,
-		glassNames:     raw.GlassNames,
-		glassColors:    raw.GlassColors,
-		glassParticles: raw.GlassParticles,
-		evoIndex:       evoIndex,
-		imgFiles:       imgFiles,
-		eggConf:        eggConf,
-		eggItems:       eggItems,
-		eggNPCs:        eggNPCs,
-		eggByGroup:     eggByGroup,
-		eggByName:      eggByName,
-		eggTypes:       eggTypes,
-		sizeMedals:     raw.SizeMedals,
-		nestFurn:       nestFurn,
-		skills:         loadSkills(),
-		trial:          loadTrial(),
-		features:       loadFeatures(),
+		scenes:          raw.Scenes,
+		sceneDefRes:     raw.SceneDefaultRes,
+		sceneRes:        raw.SceneRes,
+		maps:            maps,
+		hdMaps:          hdMaps,
+		layers:          layers,
+		poiKinds:        splitKinds,
+		pois:            splitPois,
+		gatherByR:       gatherByR,
+		gatherNpc:       gatherNpc,
+		gatherName:      gatherName,
+		gatherIcon:      gatherIcon,
+		gatherByItem:    gatherByItem,
+		gatherLayerIcon: gatherLayerIcon,
+		zones:           raw.Zones,
+		species:         raw.Species,
+		models:          raw.Models,
+		nature:          raw.Nature,
+		skillDamType:    raw.SkillDamType,
+		talentRate:      raw.TalentRate,
+		partnerMark:     raw.PartnerMark,
+		speciality:      raw.Speciality,
+		medal:           raw.Medal,
+		opcodes:         opcodes,
+		natureEffect:    raw.NatureEffect,
+		filterIcons:     raw.FilterIcons,
+		bloodIcons:      raw.BloodIcons,
+		bloodNames:      raw.BloodNames,
+		medalIcons:      raw.MedalIcons,
+		staticIcons:     raw.StaticIcons,
+		images:          raw.Images,
+		imageBase:       imageBase,
+		petbase:         petbase,
+		petNames:        petNames,
+		eggGroup:        eggGroup,
+		npcPets:         npcPets,
+		npcBosses:       npcBosses,
+		glassNames:      raw.GlassNames,
+		glassColors:     raw.GlassColors,
+		glassParticles:  raw.GlassParticles,
+		evoIndex:        evoIndex,
+		imgFiles:        imgFiles,
+		eggConf:         eggConf,
+		eggItems:        eggItems,
+		eggNPCs:         eggNPCs,
+		eggByGroup:      eggByGroup,
+		eggByName:       eggByName,
+		eggTypes:        eggTypes,
+		sizeMedals:      raw.SizeMedals,
+		nestFurn:        nestFurn,
+		skills:          loadSkills(),
+		trial:           loadTrial(),
+		features:        loadFeatures(),
 	}, nil
 }
 
@@ -409,3 +504,36 @@ func Load() (*DB, error) {
 func (db *DB) OpcodeNames() map[uint16]string { return db.opcodes }
 
 func key(id uint32) string { return strconv.FormatUint(uint64(id), 10) }
+
+// iconPathOf 把图标原名(100985)拼成 embed 里的 worldmap 相对路径;
+// 图不存在时返回空串,由调用方兜底。与 DB.iconPath 同口径,只是不依赖 DB 实例
+// —— splitGatherKinds 在构造 DB 之前就要用到它。
+func iconPathOf(files map[string]bool, name string) string {
+	if name == "" {
+		return ""
+	}
+	p := "worldmap/" + name + ".webp"
+	if !files[p] {
+		return ""
+	}
+	return p
+}
+
+// texName 从资产路径里取贴图名,供 iconPath 拼 webp 路径。
+//
+// gather_map.json 里 BAG_ITEM_CONF 的 icon 字段是完整资产路径
+// (Texture2D'/Game/.../BagItem/100985.100985'),而 iconPath 只认纯名字(100985)。
+// 不归一化的话,点位表里没有的品种(如蝠蝶兰)就拿不到图标,
+// 前端只能画一个说不清是什么的圆点。
+func texName(s string) string {
+	if s == "" {
+		return ""
+	}
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.Index(s, "."); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}

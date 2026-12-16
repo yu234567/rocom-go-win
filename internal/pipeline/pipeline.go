@@ -55,6 +55,7 @@ type Pipeline struct {
 	// 做成字段且允许为 nil:测试构造时置 nil —— 否则每个用例的那次登录都会起一个
 	// 真连 rocodex.org 的 goroutine(慢、依赖外网、还会刷日志)。
 	prefetchHome func(uid string)
+
 }
 
 // connState 是单条 GCP 连接的实时地图状态。场景 res 与区域只在切场景/跨触发体时下发、
@@ -72,6 +73,16 @@ type connState struct {
 	stars   *starTracker   // 眠枭之星观测态(换场景/传送即重置)
 	wilds   *wildTracker   // 野生宠物图层观测态(换场景/传送即重建;见 wildpets.go)
 	gathers *gatherTracker // 实时采集物观测态(同上,见 gathers.go)
+	// gatherResetAt:最近一次采集物整份作废(传送/换场景)的时刻。
+	// 用途:推送载荷里给前端 resetAt,让它在重置后的窗口里提示「走几步加载」——
+	// 同场景传送时服务器不发周边实体快照,那段时间地图本来就会空着(实测)。
+	gatherResetAt time.Time
+
+	// worldOwner:当前所在的「世界」标识(房主 uin 十进制串;空=自己世界)。
+	//
+	// 采集物的「采到过」按**世界**记(见 store/gather.go):在别人世界采的点若写进自己的
+	// 记录,自己世界里同 id 的刷新点会莫名变灰。来源是 0x02d9 的 owner_uin。
+	worldOwner string
 	pos     scene.Position // 最近一次移动包/传送落点的玩家世界坐标(涂地要从这儿画到宠物那儿)
 	// selfUin:自己的 uin,来自进入场景/传送通知的 self_info(scene.ParseSelfUin)。
 	// 访客流(0x02e6)里所有人都混在一起,得先知道它是谁才能认出自己那一条 —— 被牵着走时
@@ -138,6 +149,15 @@ type acctState struct {
 	// tr 是草系徽章试炼的状态(见 trial.go)。按账号而非连接存:一局跨传送/换场景,
 	// 断线重连时服务器还会用 0x1960 把整局续回来。
 	tr *trialState
+
+	// gatherPicked:本账号**采到过东西**的刷新点 id(→ POI.R),前端据此把该点淡化。
+	//
+	// 按账号存而不是存在 gatherTracker 里:tracker 每次换场景/传送都会重建,
+	// 存那里会导致「采完传送一下痕迹就没了」(用户实测「采了不变淡」)。
+	gatherPicked map[int32]bool
+	// gatherPickedWorld 标出上面那份 gatherPicked 属于哪个世界(空=自己世界)。
+	// 切换世界时需要按新世界重新装载(见 warmGatherPicked)。
+	gatherPickedWorld string
 }
 
 // New 创建消费管线并从库中预热连接归属/场景状态(抓包服务重启后无缝续接)。

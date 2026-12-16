@@ -1,6 +1,10 @@
 package gamedata
 
-import "strconv"
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
 
 // 场景与大地图(实时地图页)的查找表,见 docs/data.md 3.1、3.2。
 
@@ -169,6 +173,20 @@ func (db *DB) POIs(resID uint32) []POI { return db.pois[resID] }
 // gatherKind 是采集物图层的键(与 poi_kinds 的 k、POI.K 同源)。
 const gatherKind = "gather"
 
+// IsGatherKind 报告某个 POI.K 是否属于采集物图层。
+//
+// 注意 splitGatherKinds 之后采集物的键会变成 `gather:<品种名>`,所以不能只比 `== "gather"`。
+func IsGatherKind(k string) bool {
+	return k == gatherKind || strings.HasPrefix(k, gatherKind+":")
+}
+
+// GatherByItem 返回某场景里「掉落物品 id(字符串,如 "100211") → 该品种的采集物点位」索引。
+//
+// 采摘确认时用:0x0243 奖励里带着掉出的背包物品 id,而 POI.I 正是同一件物品,
+// 据此能把候选从「附近所有采集点」收窄到「同品种的那几个」—— 密集区域最近两点
+// 只隔 1.0m,只靠距离必然认错。
+func (db *DB) GatherByItem(resID uint32) map[string][]POI { return db.gatherByItem[resID] }
+
 // GatherLayerIcon 返回采集物图层自己的图标路径(poi_kinds 里 gather 那行的
 // img_MapIcon_PetPlant_png);给「品种没有图标资产」的点位兜底,未 embed 时空串。
 //
@@ -178,12 +196,9 @@ const gatherKind = "gather"
 // 空图标就画一个裸圆点,说不出那是什么。退回图层标记至少与候选点图层口径一致
 // (那边的兜底是 usePois 的 p.i || iconOf[p.k])。
 func (db *DB) GatherLayerIcon() string {
-	for _, k := range db.poiKinds {
-		if k.K == gatherKind {
-			return db.POIIcon(k)
-		}
-	}
-	return ""
+	// 图层按品种拆开后,poiKinds 里已经没有总 gather 图层了 —— 用构建时单独存下的
+	// 原始图标名(见 gamedata.go 的 gatherLayerIcon)。
+	return db.iconPath("worldmap", db.gatherLayerIcon)
 }
 
 // GatherByRefresh 按刷新点 id 查采集物点位;不是采集物点位时返回 false。
@@ -198,9 +213,137 @@ func (db *DB) GatherLayerIcon() string {
 // 的 GATHER_GENRES),该修的是表,不是这里的判据。曾以「实测 50047 认不出来」为缺口样例,
 // 实为误诊:NPC 50047 是「初级宝箱」,本就不是采集物品种,与采集物点位表无关。
 func (db *DB) GatherByRefresh(refreshID int32) (POI, bool) {
-	p, ok := db.gatherByR[refreshID]
-	return p, ok
+	if p, ok := db.gatherByR[refreshID]; ok {
+		return p, true
+	}
+	// 点位表没收这一行(实测点位表只有 3766 个刷新点,而游戏里采集物刷新行有 4856 个)。
+	// 用 gather_map.json 的完整映射兜底 —— 只要品种名查得到,就按采集物处理;
+	// 缺坐标(POI 的 X/Y/Z)不影响实时图层:实体的坐标由服务器下发,这里只用来取名与图标。
+	if n, ok := db.gatherName[refreshID]; ok && n != "" {
+		// I 一并带上:点位表没收的品种(67 个里 30 个属于这种情况,如蝠蝶兰/魔菇)
+		// 只靠品种名出不了图,前端会退化成圆点,玩家根本认不出是什么。
+		return POI{K: gatherKind, R: refreshID, N: n, I: db.gatherIcon[refreshID]}, true
+	}
+	return POI{}, false
 }
+
+// IsGatherNpc 报告某 npc_content_cfg_id 是否是游戏自己标记的采集物 NPC
+// (NPC_CONF.traverse_data_type == 2)。
+//
+// 用途:有些采集物实体的 refreshID 可能连 gather_map.json 都查不到(新版本新增的刷新行),
+// 但只要它挂在一个已知的采集物 NPC 上,仍应被实时图层收下 —— 否则会出现
+// 「游戏里有、图上没有」这类静默缺失。
+func (db *DB) IsGatherNpc(npcID int32) bool { return db.gatherNpc[npcID] }
 
 // ZoneName 返回区域名(键为该区域营地(魔力之源)的刷新点 id,即服务器收集进度里的区域键)。
 func (db *DB) ZoneName(camp int32) string { return db.zones[key(uint32(camp))] }
+
+// splitGatherKinds 把「采集物」一个总图层拆成**按品种独立**的多个图层。
+//
+// 动机:大地图上采集物是 43 个品种、3685 个固定刷新点。整层开关只有「全画」和「全不画」
+// 两档 —— 全画糊满屏幕、全不画等于没有,玩家真正想的是「只显示我要找的那几种」。
+// 拆完后每个品种一个开关(gather:<品种名>),可以只开向日葵/结晶花这几个。
+//
+// 图层的键沿用 `gather:品种名`(不是裸品种名,免得与 mana/alchemy 这类既有键撞名),
+// 点位也要同步改写 K —— 前端按 K 与图层开关对号,不改写就一个都画不出来。
+// 拆出来的品种按点位数量降序排(多的在前),品种名做 tiebreak 保证顺序稳定。
+func splitGatherKinds(kinds []POIKind, pois map[uint32][]POI, iconOf func(string) string) ([]POIKind, map[uint32][]POI) {
+	// 先数一遍各品种的点位数(跨场景合计,用于排序)。
+	count := map[string]int{}
+	// 顺手记下每个品种自己的图标(POI.I):面板里每个品种一行,共用一个兜底图标
+	// 会让 60 多行长得一模一样,认不出哪个是哪个(用户实测「图标全是同一个」)。
+	kindIcon := map[string]string{}
+	total := 0
+	for _, arr := range pois {
+		for _, p := range arr {
+			if p.K == gatherKind {
+				count[p.N]++
+				if p.I != "" && kindIcon[p.N] == "" {
+					kindIcon[p.N] = iconOf(p.I)
+				}
+				total++
+			}
+		}
+	}
+	if total == 0 {
+		return kinds, pois
+	}
+	names := make([]string, 0, len(count))
+	for n := range count {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if count[names[i]] != count[names[j]] {
+			return count[names[i]] > count[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	// 新图层:先保留非采集物的原顺序,再把拆出来的品种接在后面(与原来 gather 的位置一致)。
+	out := make([]POIKind, 0, len(kinds)+len(names))
+	var gatherIcon string
+	for _, k := range kinds {
+		if k.K == gatherKind {
+			gatherIcon = k.Icon
+			continue
+		}
+		out = append(out, k)
+	}
+	for _, n := range names {
+		out = append(out, POIKind{
+			K:    gatherKind + ":" + n,
+			N:    n,
+			Icon: kindIconOr(n, kindIcon, gatherIcon), // 每个品种用自己的图标;取不到才退回共用的兜底
+			// Collect=true:让 handlePois 把点位的刷新点 id(R)与收集状态(st)一起下发。
+			// 采集物靠它和「已采到过」的 picked 集合对号(查缺补漏),不带 R 就永远对不上
+			// —— 用户实测「采了地图上还是显示」正是这个原因。
+			Collect: true,
+		})
+	}
+	// 点位改写 K。
+	next := make(map[uint32][]POI, len(pois))
+	for res, arr := range pois {
+		cp := make([]POI, len(arr))
+		for i, p := range arr {
+			cp[i] = p
+			if p.K == gatherKind {
+				cp[i].K = gatherKind + ":" + p.N
+			}
+		}
+		next[res] = cp
+	}
+	return out, next
+}
+
+// kindIconOr 取某品种自己的图层图标;没有则退回共用的兜底图标。
+func kindIconOr(name string, byName map[string]string, fallback string) string {
+	if v := byName[name]; v != "" {
+		return v
+	}
+	return fallback
+}
+
+// GatherAt 在指定场景的采集物点位里找与 (x,y) **最接近**的那个,返回它与距离平方(厘米²)。
+//
+// 用途:采摘确认时即使 refreshID 反查不到(点位表与 gather_map 都没收这一行),
+// 只要手里有实体的**真实坐标**,就能精确定位 —— 实测点位表与服务器实体用的是
+// 同一套世界坐标(r=2703359 两边都是 534994/620496),命中时距离常在几厘米内,
+// 远好过拿玩家站位去猜(玩家可能站在二三十米外)。
+func (db *DB) GatherAt(resID uint32, x, y int32) (POI, int64, bool) {
+	var best POI
+	bestD := int64(-1)
+	for _, p := range db.pois[resID] {
+		if !IsGatherKind(p.K) {
+			continue
+		}
+		dx := int64(p.X - x)
+		dy := int64(p.Y - y)
+		d := dx*dx + dy*dy
+		if bestD < 0 || d < bestD {
+			bestD, best = d, p
+		}
+	}
+	if bestD < 0 {
+		return POI{}, 0, false
+	}
+	return best, bestD, true
+}

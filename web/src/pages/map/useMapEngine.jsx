@@ -167,10 +167,11 @@ export function useMapEngine(account) {
     const id = setInterval(check, 200)
     return () => clearInterval(id)
   }, [hd, hdDir, stRef, focusRef])
-  const pois = usePois(account, pos && pos.sceneResId)
+  // gathers 要在 pois 之前:POI 图层的采集物候选点要按 gathers.picked 淡化(查缺补漏)。
+  const gathers = useGathers(account)
+  const pois = usePois(account, pos && pos.sceneResId, gathers.picked)
   const wilds = useWildPets(account)
   wildsRef.current = wilds.marks
-  const gathers = useGathers(account)
   const home = useHomeNests(account)
   const paint = usePaint(account, pos && pos.sceneResId, pos && pos.layer && pos.layer.id, pos && pos.paintable)
   const routes = useRoutes(account, pos)
@@ -211,6 +212,11 @@ export function useMapEngine(account) {
     if (fl) focusRef.current = { u, v: w }
 
     const f = focusRef.current
+    // ⚠️ 必须用**与 DOM 尺寸完全一致**的 z 算位移:DOM 的 width/height 是 React 渲染时
+    // 用 view.zoom 算的 mapPx(见下面 mapPx)。若这里再单独兜底(如 max(z,minFit)),
+    // 滚动那一刻 setZoom 还没重渲染、DOM 还是旧尺寸,而 RAF 已按新值算位移 ——
+    // 画面会先错位露黑边,等下一次渲染才"回弹"正常(用户实测的正是这个现象)。
+    // 「铺满视口」的最小缩放改由 effect 校正 state(见下方 minZoom effect)。
     const px = (Math.min(v.w, v.h) || 1) * z
     const left = snap(v.w / 2 - f.u * px)
     const top = snap(v.h / 2 - f.v * px)
@@ -221,9 +227,21 @@ export function useMapEngine(account) {
     const last = lastFrameRef.current
     // DOM 节点变了(浮窗开关后 MapViz 重挂,worldRef/arrowRef 指向新节点)→ 强制重写,
     // 否则旧 lastFrameRef 的字符串与新算出的相同会跳过写入,新 DOM 没设 transform 停在左上角。
-    if (last && last.world === world && last.arrow === arrow
+    // 另外 size 也要一起比对:缩放变化时 transform 可能算出同一个字符串(取整后),
+    // 但尺寸变了,跳过就会留下不同步的黑边。
+    const szNow = `${px}px`
+    if (last && last.world === world && last.arrow === arrow && last.size === szNow
       && last.wNode === worldRef.current && last.aNode === arrowRef.current) return
-    lastFrameRef.current = { world, arrow, wNode: worldRef.current, aNode: arrowRef.current }
+    lastFrameRef.current = { world, arrow, size: szNow, wNode: worldRef.current, aNode: arrowRef.current }
+    // ⚠️ 尺寸必须与 transform **同一帧**写入:React 渲染的 width/height 用的是上一帧的
+    // mapPx,滚动那一刻还没重渲染,而 RAF 已按新 px 算位移 —— 两者不同步会让地图右边/
+    // 下边差出几十像素,露出黑底,等下一次 React 渲染才「回弹」正常(用户实测现象)。
+    // 这里直接按本帧 px 写,滚动时立即对齐。
+    const wEl = worldRef.current
+    if (wEl) {
+      if (wEl.style.width !== szNow) wEl.style.width = szNow
+      if (wEl.style.height !== szNow) wEl.style.height = szNow
+    }
     worldRef.current.style.transform = world
     if (arrowRef.current) arrowRef.current.style.transform = arrow
     // 对战图标跟到同一位置,但**不带 rotate**:它是「头顶挂件」,
@@ -343,6 +361,8 @@ export function useMapEngine(account) {
 
   return {
     pos, hasMap, imgError, layerError, setImgError, setLayerError,
+    // account:地图页的自检(useHealth)要按账号查 /api/health。
+    account,
     hd, setHd, hdTiles,
     view, worldRef, arrowRef, battleRef, applyFrame,
     pois, wilds, gathers, home, paint, routes,
@@ -354,6 +374,8 @@ export function useMapEngine(account) {
     focusRef, // { u, v } 视口中心对应的地图坐标
     sceneRef, layerRef, // 当前场景底图名/层图名
     draggingRef, pokeFrame,
+    // 稀有精灵图标尺寸(px):侧栏「稀有图标大小」写入,WildLayer 用它设 --rare-size。
+    wildsRarePx: wilds.rarePx,
   }
 }
 
@@ -367,7 +389,8 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
     hd, setHd, hdTiles,
     view, worldRef, arrowRef, battleRef, pois, wilds, gathers, home, paint, routes,
     detailGid, setDetailGid, wildTip, wildDist,
-    draggingRef, pokeFrame } = engine
+    draggingRef, pokeFrame, wildsRarePx } = engine
+  // zoom 已由 usePanZoom 的 effect 校正到「铺满视口」的最小值,这里直接用。
   const mapPx = (Math.min(view.vp.w, view.vp.h) || 1) * view.zoom
   // 底图的**布局尺寸封顶在源分辨率**(见 BASE_SRC_PX)。mapPx 最大可到 22560px
   // (视口 705 × ZOOM_MAX 32),DOM 尺寸跟着涨会让 .map-world 变成 22560² 的合成层 ——
@@ -424,13 +447,24 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
           小窗缩放跟随主地图(即上面那组 ＋/－),故没有独立的缩放按钮——
           小窗不可交互,再给一对按钮只是徒增困惑。 */}
       {pip && (
-        <button className={'map-btn map-pip-toggle' + (pip.active ? ' on' : '')}
-          disabled={!pip.cap.ok}
-          title={pip.cap.ok
-            ? (pip.active ? '关闭画中画' : '画中画:把地图投到系统悬浮窗(切出浏览器也继续更新)' +
-              '。小窗缩放跟随本页地图的 ＋/－,始终以你为中心')
-            : '画中画不可用:' + pip.cap.why}
-          onClick={pip.toggle}>⧉</button>
+        <>
+          <button className={'map-btn map-pip-toggle' + (pip.active ? ' on' : '')}
+            disabled={!pip.cap.ok}
+            title={pip.cap.ok
+              ? (pip.active ? '关闭画中画' : '画中画:把地图投到系统悬浮窗(切出浏览器也继续更新)')
+              : '画中画不可用:' + pip.cap.why}
+            onClick={pip.toggle}>⧉</button>
+          {/* 小窗**独立**缩放:只在画中画开着时出现。原先只能跟着主地图一起缩放,
+              想让小窗看得近一点就得连大图一起动,很别扭(用户要求给一对 +/-)。 */}
+          {pip.active && (
+            <>
+              <button className="map-btn map-pip-zoom" title={`小窗放大(当前 ${Math.round(pip.pipZoom * 100)}%)`}
+                onClick={pip.zoomIn}>＋</button>
+              <button className="map-btn map-pip-zoom" title={`小窗缩小(当前 ${Math.round(pip.pipZoom * 100)}%)`}
+                onClick={pip.zoomOut}>－</button>
+            </>
+          )}
+        </>
       )}
     </div>
   )
@@ -485,19 +519,21 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
               </svg>
             </>)}
             <RouteLayer marks={routes.marks} mapPx={mapPx} />
-            <PoiLayer marks={pois.marks} mapPx={mapPx} />
+            <PoiLayer marks={pois.marks} mapPx={mapPx} gatherPx={pois.gatherPx} />
             {/* 实时采集物叠在候选点之上:候选点(POI 图层)是暗色底,这里标此刻真有的。
                 顺序在 NestLayer/WildLayer 之前 —— 采集物是地面静态物,不该压住宠物标记。 */}
-            <GatherLayer marks={gathers.marks} mapPx={mapPx} />
+            <GatherLayer marks={gathers.marks} mapPx={mapPx} iconPx={gathers.iconPx} />
             <NestLayer marks={home.marks} mapPx={mapPx} />
             <WildLayer
               marks={wilds.marks} mapPx={mapPx} wildTip={wildTip} dist={wildDist}
-              rangeRules={wilds.rangeRules}
+              rangeRules={wilds.rangeRules} wildsRarePx={wildsRarePx}
             />
           </div>
           <div className="map-arrow" ref={arrowRef}>
-            <svg viewBox="0 0 24 24" width="30" height="30">
-              <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="var(--red)" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" />
+            {/* 尺寸 30→40:玩家箭头是地图上最需要一眼找到的东西,原来偏小(用户反馈)。
+                白描边 1.5→2.2,再配合外层 .map-arrow svg 的 filter(contrast 1.5)拉对比度。 */}
+            <svg viewBox="0 0 24 24" width="40" height="40">
+              <path d="M12 2 L20 21 L12 16 L4 21 Z" fill="var(--red)" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" />
             </svg>
           </div>
           {/* 对战图标:挂在**箭头外层** —— 箭头每帧被 rotate(朝向),放里面图标会跟着转。
@@ -536,12 +572,17 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
 }
 
 // —— 标记层(memo 子组件,原 MapPage 底部那三个,移到此共用)——
-const PoiLayer = React.memo(({ marks, mapPx }) => (
+// gatherPx：采集物候选点（gather:）自己的图标高度；其余 POI 图层仍用 CSS 里的 26px。
+const PoiLayer = React.memo(({ marks, mapPx, gatherPx }) => (
   <>{marks.map((p, i) => (
     <img key={i} alt="" draggable={false}
-      className={'map-poi' + (p.sure ? ' sure' : '')}
-      src={imgURL(p.icon)} title={p.n}
-      style={{ left: p.u * mapPx, top: p.v * mapPx }} />
+      className={'map-poi' + (p.sure ? ' sure' : '') + (p.done ? ' collected' : '')}
+      src={imgURL(p.icon)} title={p.done ? `${p.n}（已采集）` : p.n}
+      style={{
+        left: p.u * mapPx, top: p.v * mapPx,
+        // 采集物候选点用「采集物」自己的尺寸；星星/零件等仍走 CSS 默认 26px。
+        ...(p.k && p.k.startsWith('gather:') ? { height: gatherPx } : null),
+      }} />
   ))}</>
 ))
 
@@ -549,13 +590,13 @@ const PoiLayer = React.memo(({ marks, mapPx }) => (
 // 图标用**实体自己的品种图标**;10 个品种客户端没出图标资产,后端已退回图层标记
 // (见 internal/gamedata 的 GatherLayerIcon),故这里的圆点只是最后一道兜底 ——
 // 连图层标记都没 embed 时,别在图上留空白。
-const GatherLayer = React.memo(({ marks, mapPx }) => (
+const GatherLayer = React.memo(({ marks, mapPx, iconPx }) => (
   <>{marks.map((g) => (
     <div key={g.id} className="map-gather" title={g.n || '采集物'}
       style={{ left: g.u * mapPx, top: g.v * mapPx }}>
       {g.icon
-        ? <img src={imgURL(g.icon)} alt="" draggable={false} />
-        : <span className="map-gather-dot" />}
+        ? <img src={imgURL(g.icon)} alt="" draggable={false} style={{ height: iconPx }} />
+        : <span className="map-gather-dot" style={{ transform: `scale(${iconPx / 30})` }} />}
     </div>
   ))}</>
 ))
@@ -574,7 +615,10 @@ const NestLayer = React.memo(({ marks, mapPx }) => (
   ))}</>
 ))
 
-const WildLayer = React.memo(({ marks, mapPx, wildTip, dist, rangeRules = [] }) => {
+// wildsRarePx:稀有精灵图标尺寸(px),由侧栏「稀有图标大小」控制。
+// ⚠️ 必须列在参数里:本组件是独立的 React.memo,不共享 MapViz 的闭包 ——
+// 少了它会在渲染时报 "wildsRarePx is not defined",整页地图白屏(实测)。
+const WildLayer = React.memo(({ marks, mapPx, wildTip, dist, rangeRules = [], wildsRarePx }) => {
   const icons = React.useContext(IconsContext)
   return (
     <>{marks.map((p) => {
@@ -589,6 +633,16 @@ const WildLayer = React.memo(({ marks, mapPx, wildTip, dist, rangeRules = [] }) 
       }
       const tip = wildTip === p.id
       const kinds = p.kinds || []
+      // rare:异色/炫彩,**或 ±100 满声**。满声的宠没有 shiny/colorful 标签
+      // (它们的描边来自区间规则),但同样属于「值得回头找」的稀有,离开视野后
+      // 也该给红圈 —— 只认 kinds 会导致满声灰点没有红框(用户实测)。
+      // precious:「稀有精灵」——所有需要特别标记的那几类:
+      //   异色(shiny)/ 炫彩(colorful)/ 污染(pollution)/ ±100 满声(voice high·low)。
+      // 它们离开视野后加红圈,且图标大小可单独调(见侧栏「稀有精灵」)。
+      // ⚠️ 满声没有 shiny/colorful 标签(描边来自区间规则),漏掉它会导致满声灰点没红框。
+      const precious = kinds.includes('shiny') || kinds.includes('colorful')
+        || kinds.includes('pollution')
+        || p.voice === 100 || p.voice === -100
       const rare = kinds.includes('shiny') || kinds.includes('colorful')
       const mark = (kinds.includes('shiny') && kinds.includes('colorful') && icons.shinyColorful) ||
         (kinds.includes('shiny') && icons.shiny) ||
@@ -599,8 +653,19 @@ const WildLayer = React.memo(({ marks, mapPx, wildTip, dist, rangeRules = [] }) 
         : ''
       return [
         <div key={p.id} data-id={p.id} title={wildTitle(p, rangeRules)}
-          className={'map-wild' + (p.stale ? ' stale' : '') + (p.inject ? ' inject' : '') + (tip ? ' tip' : '') + (rare ? ' rare' : '')}
-          style={{ left: p.u * mapPx, top: p.v * mapPx, ...p.style }}>
+          className={'map-wild' + (p.stale ? ' stale' : '') + (p.inject ? ' inject' : '') + (tip ? ' tip' : '') + (rare ? ' rare' : '') + (p.stale && precious ? ' stale-rare' : '')}
+          style={{
+            left: p.u * mapPx, top: p.v * mapPx,
+            ...p.style,
+            // 稀有精灵尺寸:四类(异色/炫彩/污染/±100 满声)统一走这个变量。
+            ...(precious ? { '--rare-size': wildsRarePx + 'px' } : null),
+            // ⚠️ 红圈必须写在 p.style 之后:区间规则给的 boxShadow(如婉转声的绿色发光)
+            // 会盖掉它,导致「离开了却没有红框」。离开视野时以红圈为准。
+            ...(p.stale && precious ? {
+              boxShadow: '0 0 0 3px #ff3b30, 0 0 10px 3px rgba(255,59,48,.65)',
+              borderColor: '#ff3b30',
+            } : null),
+          }}>
           <span className="map-wild-rare-halo" />
           {p.img ? <img className="map-wild-face" src={imgURL(p.img)} alt="" draggable={false} /> : <span className="map-wild-face-fallback">🐾</span>}
           {rare && mark && (

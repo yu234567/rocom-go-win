@@ -187,6 +187,7 @@ export function renderToCanvas(ctx, snap) {
   if (snap.paint && snap.paint.on) drawPaint(ctx, snap, origin, mapPx, scale)
   if (snap.routes) drawRoutes(ctx, snap, focus, mapPx, w, h, scale)
   if (snap.pois) drawPois(ctx, snap, focus, mapPx, w, h, palette, scale)
+  if (snap.gathers) drawGathers(ctx, snap, focus, mapPx, w, h, scale)
   if (snap.nests) drawNests(ctx, snap, focus, mapPx, w, h, palette, scale)
   if (snap.wilds) drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale)
   if (snap.player) drawArrow(ctx, snap, focus, mapPx, w, h, palette, scale)
@@ -380,19 +381,51 @@ function drawPois(ctx, snap, focus, mapPx, w, h, palette, scale) {
     const s = worldToScreen(p.u, p.v, focus, mapPx, w, h)
     if (!inView(s.x, s.y, w, h)) continue
     const im = loadIcon(p.icon)
-    const hgt = SIZES.poi * scale
+    // 已采集(p.done):缩小到 0.8(对应页面上 .map-poi.collected 的 scale(.8))。
+    // 采集物候选点用「采集物 › 图标大小」的值，其余 POI 图层仍用默认 26px 基准。
+    const basePx = (p.k && p.k.startsWith('gather:') && snap.poiGatherPx) || SIZES.poi
+    const hgt = basePx * scale
+    ctx.save()
+    // 已采集:降透明度 0.6 + 灰度,与页面上 .map-poi.collected 的视觉一致。
+    // 之前小窗只管画不管这个状态,采过的点在画中画里跟没采一样(用户反馈)。
+    if (p.done) {
+      ctx.globalAlpha = 0.5
+      try { ctx.filter = 'grayscale(.2)' } catch { /* 老浏览器不支持,忽略 */ }
+    }
     if (!im) { // 图没加载完:先画个占位圆,下一帧自然补上
       dot(ctx, s.x, s.y, hgt / 2, palette.bg1, palette.line, scale)
+      ctx.restore()
       continue
     }
     const wid = hgt * (im.naturalWidth / im.naturalHeight)
-    ctx.save()
     // 收集模式下「已确认还在」的点:金色外发光(对应 .map-poi.sure)
     if (p.sure) { ctx.shadowColor = palette.star; ctx.shadowBlur = 6 * scale }
     else {
       ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 2 * scale
       ctx.shadowOffsetY = scale
     }
+    ctx.drawImage(im, s.x - wid / 2, s.y - hgt / 2, wid, hgt)
+    ctx.restore()
+  }
+}
+
+// 实时采集物:与页面上 .map-gather 一致 —— 图标 + 一层亮边(图标是背包物品图,
+// 没有亮边会和底图贴图糊在一起)。高度略小于 POI,数量通常只有几个。
+function drawGathers(ctx, snap, focus, mapPx, w, h, scale) {
+  for (const p of snap.gathers) {
+    const s = worldToScreen(p.u, p.v, focus, mapPx, w, h)
+    if (!inView(s.x, s.y, w, h)) continue
+    const im = p.icon ? loadIcon(p.icon) : null
+    // 与主地图共用「图标大小」设置(默认 45px);canvas 侧再乘 markerScale 对齐像素密度。
+    const hgt = (snap.gatherIconPx || 30) * scale
+    if (!im) {
+      dot(ctx, s.x, s.y, hgt / 2, '#8fd14f', '#fff', scale)
+      continue
+    }
+    const wid = hgt * (im.naturalWidth / im.naturalHeight)
+    ctx.save()
+    ctx.shadowColor = 'rgba(143, 209, 79, .9)'
+    ctx.shadowBlur = 5 * scale
     ctx.drawImage(im, s.x - wid / 2, s.y - hgt / 2, wid, hgt)
     ctx.restore()
   }
@@ -458,6 +491,14 @@ function drawNests(ctx, snap, focus, mapPx, w, h, palette, scale) {
 // 野生宠物:圆形头像 + 类别描边(含叠加外环)+ 异色/炫彩角标。
 // 尺寸与降级样式照抄 map.css:稀有 40px、普通稀有 30px、「全部野生」22px;
 // 已离开视野(stale)压暗降饱和。
+// isPreciousWild 与后端 pipeline.isPreciousWild 同口径:异色/炫彩,或 ±100 满声。
+// 这类宠离开视野后要留红环,方便回头找。
+function isPreciousWild(p) {
+  const ks = p.kinds || []
+  if (ks.includes('shiny') || ks.includes('colorful')) return true
+  return p.voice === 100 || p.voice === -100
+}
+
 function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
   for (const p of snap.wilds) {
     const s = worldToScreen(p.u, p.v, focus, mapPx, w, h)
@@ -472,7 +513,9 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
     ctx.save()
     // 降级与失效:全部野生 opacity .55 + grayscale .4;已离开视野 opacity .4 + grayscale .6
     if (all) { ctx.globalAlpha = 0.55; ctx.filter = 'grayscale(.4)' }
-    if (p.stale) { ctx.globalAlpha = all ? 0.25 : 0.4; ctx.filter = 'grayscale(.6)' }
+    // 稀有的「最后所见」(异色/炫彩/±100 满声):不压暗,末尾补红环
+    const staleRare = p.stale && !all && isPreciousWild(p)
+    if (p.stale) { ctx.globalAlpha = all ? 0.25 : staleRare ? 0.85 : 0.4; ctx.filter = 'grayscale(.2)' }
 
     // 头像:裁圆铺满。稀有宠的头像再放大 1.3 裁掉资源留白。
     // **不铺实心底色**(与 map.css 的 .map-wild 一致):羽化边缘要能透出底图。
@@ -494,6 +537,16 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
     }
     ctx.restore()
 
+    // 稀有的最后所见:红环(对应页面 .map-wild.stale-rare 的 box-shadow)
+    if (staleRare) {
+      ctx.save()
+      ctx.shadowColor = 'rgba(255, 59, 48, .6)'
+      ctx.shadowBlur = 8 * scale
+      ctx.strokeStyle = '#ff3b30'
+      ctx.lineWidth = 2.5 * scale
+      ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.5 * scale, 0, TAU); ctx.stroke()
+      ctx.restore()
+    }
     if (rare) {
       // 稀有光环:金色细环 + 外发光。CSS 里是两道反向旋转的 conic 渐变环,
       // 这里画成静态的单圈金环 + 柔光——小窗里靠「金色粗细」认稀有度已足够。
@@ -590,12 +643,22 @@ function drawArrow(ctx, snap, focus, mapPx, w, h, palette, scale) {
   ctx.beginPath()
   ctx.moveTo(12, 2); ctx.lineTo(20, 21); ctx.lineTo(12, 16); ctx.lineTo(4, 21)
   ctx.closePath()
-  ctx.fillStyle = palette.red
+  // 与网页版 .map-arrow 同色的高对比红(那边靠 CSS filter contrast(1.5) saturate(1.4)
+  // 提亮,canvas 里没有 filter 链,直接给定好的色值)。palette.red 偏暗,
+  // 在浅色草地/雪地上不够跳 —— 用户反馈过「不明显」。
+  ctx.fillStyle = brightenRed(palette.red)
   ctx.fill()
-  // 描边随 k 一起放大(与 svg 里按 30px 显示时的实际宽度成比例)
-  ctx.lineWidth = 1.5 * scale
+  // 描边随 k 一起放大;宽度与网页版 strokeWidth 2.2(按 24 视口)对齐。
+  ctx.lineWidth = 2.2 * scale
   ctx.strokeStyle = '#fff'
   ctx.lineJoin = 'round'
   ctx.stroke()
   ctx.restore()
+}
+
+// brightenRed 把调色板里的红提亮/提饱和到「一眼能找到」的程度:
+// 网页版靠滤镜 contrast(1.5) brightness(1.1) saturate(1.4),canvas 无滤镜链,
+// 这里用一个固定的高对比红代替(与滤镜后的观感接近)。
+function brightenRed(fallback) {
+  return '#ff3b30' // iOS 系统红:亮度与饱和度都比 --red 高一档,浅色底图上更跳
 }

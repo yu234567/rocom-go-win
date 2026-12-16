@@ -18,6 +18,13 @@ import { frameSig, markerScale } from './pipGeom'
 // 画布尺寸:系统悬浮窗实际显示通常不到 300px,512 已经留出余量;再大只是徒增
 // 底图缩放采样的开销(每帧一次 drawImage 是这个链条上的主要成本)。
 const SIZE = 512
+// PIP_ZOOM_KEY:小窗独立缩放倍率的存储键。
+const PIP_ZOOM_KEY = 'map.pipZoom.v1'
+// 小窗缩放范围与默认值。原来上限只有 4 倍、默认 1 倍 —— 用户实测「默认太小、
+// 放大几下就到顶」。上限放到 20 倍足够看清一条街,默认 2.5 倍让刚打开就能看清周边。
+const PIP_ZOOM_MIN = 1
+const PIP_ZOOM_MAX = 100
+const PIP_ZOOM_DEFAULT = 2.5
 // 帧间隔:移动中 100ms(10fps),静止 500ms(2fps)。
 const TICK_MOVING = 100
 const TICK_IDLE = 500
@@ -49,11 +56,15 @@ function detect() {
 //   - zoom 直接取主地图的 view.zoom(stRef),主地图放大/缩小小窗同步;
 //   - 中心只跟玩家走,不跟主地图的 focus —— 小窗不可交互,若跟着主地图的拖动跑,
 //     你在主地图查看别处时小窗就飘走了,而开小窗通常就是为了盯自己周围(抓稀有宠)。
-function buildSnap(engine, palette, icons) {
+function buildSnap(engine, palette, icons, zoomMul) {
   const pos = engine.pos
   const paint = engine.paint
   const grid = paint?.gridRef?.current || { w: 0, h: 0 }
   const player = engine.frameStateRef.current // { u, v, heading }
+  // 原始位置(pos):玩家静止时主图 RAF 会停,frameStateRef 随之冻结,小窗就「定住」。
+  // 把原始位置也放进快照并参与签名 —— 只要服务器还在推位置,小窗就会重画
+  // (用户实测「只有 Ctrl+R 才更新」正是平滑位置停更导致的)。
+  const raw = engine.pos
   const hasMap = engine.hasMap && pos && pos.img
   // 主地图视图状态:{ zoom, follow, vp }。vp 未必测到(首帧),取 0 时 markerScale 回退 1。
   const st = engine.stRef?.current || {}
@@ -61,16 +72,28 @@ function buildSnap(engine, palette, icons) {
 
   const snap = {
     w: SIZE, h: SIZE,
-    zoom: st.zoom || 1,
+    // 主地图缩放 × 小窗自己的倍率(见 pipZoom)。
+    // 画中画**完全独立**缩放:只用小窗自己的倍率,不再乘主地图的 zoom。
+    // 主地图还在右边随时能看,小窗跟它一起缩放反而互相干扰(用户要求解耦)。
+    zoom: zoomMul || 1,
     // 标记缩放:让小窗与主地图的像素密度对齐(推导见 pipGeom 的 markerScale)。
     scale: markerScale(vpShort, SIZE),
     // 焦点:优先玩家当前位置(PiP 常跟随玩家);没有位置数据时退回地图中心。
-    focus: player ? { u: player.u, v: player.v } : { u: 0.5, v: 0.5 },
+    // 用原始位置 raw 兜底:frameStateRef 在 RAF 停止时是旧值,raw 才是最新的。
+    focus: player ? { u: player.u, v: player.v } : (raw ? { u: raw.u, v: raw.v } : { u: 0.5, v: 0.5 }),
+    // rawPos 参与签名(见 frameSig 的说明),保证静止时小窗也会跟着位置变化重画。
+    rawPos: raw ? `${Math.round((raw.u || 0) * 1000)},${Math.round((raw.v || 0) * 1000)}` : '',
     palette, icons,
     sceneImg: hasMap ? pos.img : '',
     layerImg: pos && pos.layer ? pos.layer.img : '',
     layerRect: pos && pos.layer ? pos.layer : null,
     pois: engine.pois ? engine.pois.marks : null,
+    // 实时采集物:画中画里也要有(原先漏了,切到小窗后看不到身边的采集物)。
+    gathers: engine.gathers ? engine.gathers.marks : null,
+    // 实时采集物图标尺寸(px):跟随主地图的「图标大小」设置,两边观感一致。
+    gatherIconPx: engine.gathers ? engine.gathers.iconPx : 30,
+    // 采集物候选点（gather:）自己的图标尺寸，跟随主地图「采集物 › 图标大小」。
+    poiGatherPx: engine.pois ? engine.pois.gatherPx : 26,
     wilds: engine.wilds ? engine.wilds.marks : null,
     nests: engine.home ? engine.home.marks : null,
     routes: engine.routes ? engine.routes.marks : null,
@@ -81,13 +104,35 @@ function buildSnap(engine, palette, icons) {
     nomap: pos ? { name: pos.sceneName, x: pos.x, y: pos.y, z: pos.z } : null,
   }
   // 参与签名的标记数组:引用不变即视为内容未变(它们都是 useMemo 产物)。
-  snap.sigMarks = [snap.pois, snap.wilds, snap.nests, snap.routes]
+  snap.sigMarks = [snap.pois, snap.gathers, snap.wilds, snap.nests, snap.routes]
   return snap
 }
 
 export function usePip(engine, theme) {
   const [cap] = useState(detect)
   const [active, setActive] = useState(false)
+  // pipZoom:小窗**独立**的缩放倍率(1 = 与主地图一致)。原先小窗只能跟随主地图,
+  // 想让小窗看得更近/更远就得连主地图一起缩放,很别扭 —— 用户要求给一对 +/-。
+  // 存 localStorage,重开页面保持上次的观感。
+  const [pipZoom, setPipZoom] = useState(() => {
+    try {
+      const v = parseFloat(localStorage.getItem(PIP_ZOOM_KEY) || String(PIP_ZOOM_DEFAULT))
+      return Number.isFinite(v) && v >= PIP_ZOOM_MIN && v <= PIP_ZOOM_MAX ? v : PIP_ZOOM_DEFAULT
+    } catch { return 1 }
+  })
+  const pipZoomRef = useRef(pipZoom)
+  pipZoomRef.current = pipZoom
+  useEffect(() => {
+    try { localStorage.setItem(PIP_ZOOM_KEY, String(pipZoom)) } catch { /* 隐私模式忽略 */ }
+  }, [pipZoom])
+  const zoomStep = useCallback((f) => {
+    setPipZoom((z) => {
+      const n = Math.min(PIP_ZOOM_MAX, Math.max(PIP_ZOOM_MIN, z * f))
+      return Math.round(n * 100) / 100
+    })
+  }, [])
+  const zoomIn = useCallback(() => zoomStep(1.25), [zoomStep])
+  const zoomOut = useCallback(() => zoomStep(1 / 1.25), [zoomStep])
 
   // 引擎与主题的最新值:绘制循环要在 interval 里读最新的,不能闭包到首帧。
   const engineRef = useRef(engine)
@@ -99,6 +144,8 @@ export function usePip(engine, theme) {
   const videoRef = useRef(null)
   const hostNodeRef = useRef(null) // pip-video-host 的 DOM 节点(见 hostRef)
   const streamRef = useRef(null)
+  // manualRef:当前流是不是手动推帧模式(见 start 里对 requestFrame 的探测)。
+  const manualRef = useRef(true)
   const timerRef = useRef(0)
   const sigRef = useRef('')
   const idleRef = useRef(0)
@@ -169,19 +216,37 @@ export function usePip(engine, theme) {
     const cv = canvasRef.current
     const eng = engineRef.current
     if (!cv || !eng) return
+    // ⚠️ 先唤醒主地图的 RAF:玩家站着不动时它会停(省 CPU),此时
+    // frameStateRef / stRef 停在上一次的位置上,小窗就会「定住」——
+    // 只有 Ctrl+R 重挂组件才恢复(用户实测)。每帧 poke 一次代价极小。
+    eng.pokeFrame?.()
     if (!paletteRef.current) paletteRef.current = readPalette()
-    const snap = buildSnap(eng, paletteRef.current, iconsRef.current)
+    const snap = buildSnap(eng, paletteRef.current, iconsRef.current, pipZoomRef.current)
     const sig = frameSig(snap)
+    // [临时调试] 暴露 PiP 帧循环状态,便于在控制台核对「为什么不动」。
+    if (typeof window !== 'undefined') {
+      window.__pipDbg = {
+        draws: (window.__pipDbg?.draws || 0) + 1,
+        skipped: sig === sigRef.current ? (window.__pipDbg?.skipped || 0) + 1 : 0,
+        sig: sig.slice(0, 120),
+        rawPos: snap.rawPos,
+        player: snap.player,
+        zoom: snap.zoom,
+        hasRaf: !!eng.rafRef?.current,
+      }
+    }
     if (sig === sigRef.current) { idleRef.current++; return }
     sigRef.current = sig
     idleRef.current = 0
     const ctx = cv.getContext('2d')
     if (!ctx) return
     renderToCanvas(ctx, snap)
-    // 手动模式:画完才推这一帧。
-    const track = streamRef.current && streamRef.current.getVideoTracks()[0]
-    if (track && typeof track.requestFrame === 'function') {
-      try { track.requestFrame() } catch { /* stream 已停,忽略 */ }
+    // 手动模式:画完才推这一帧(自动模式由浏览器自己按帧率取,不需要也不能推)。
+    if (manualRef.current) {
+      const track = streamRef.current && streamRef.current.getVideoTracks()[0]
+      if (track && typeof track.requestFrame === 'function') {
+        try { track.requestFrame() } catch { /* stream 已停,忽略 */ }
+      }
     }
   }, [])
 
@@ -232,7 +297,14 @@ export function usePip(engine, theme) {
     // 先出一帧,免得进 PiP 的第一瞬间是黑的。
     drawFrame()
     if (!streamRef.current) {
-      streamRef.current = cv.captureStream(0) // 0 = 手动推帧
+      // 优先手动推帧(captureStream(0) + track.requestFrame()):玩家静止时不烧 CPU。
+      // ⚠️ 但 requestFrame 不是所有浏览器都实现(实测用户机器上就没有)→ 那种情况下
+      // 手动模式会**永远停在第一帧**(小窗定住,只有重开才变)。故先探测,不支持则
+      // 退回自动模式(captureStream()),宁可多耗点 CPU 也不能让画面冻住。
+      const manual = typeof MediaStreamTrack !== 'undefined'
+        && typeof MediaStreamTrack.prototype.requestFrame === 'function'
+      streamRef.current = manual ? cv.captureStream(0) : cv.captureStream()
+      manualRef.current = manual
       v.srcObject = streamRef.current
     }
     v.play().catch(() => {}) // 自动播放被拒不影响 PiP(悬浮窗会自己播)
@@ -266,5 +338,5 @@ export function usePip(engine, theme) {
 
   // 不再导出 zoom/zoomBy:小窗缩放跟随主地图,小窗不可交互,没有独立缩放的必要
   // (原先那对 ＋/－ 按钮已随此移除)。
-  return { cap, active, start, stop, toggle, hostRef, setIcons }
+  return { cap, active, start, stop, toggle, hostRef, setIcons, pipZoom, zoomIn, zoomOut }
 }

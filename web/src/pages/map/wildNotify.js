@@ -1,5 +1,5 @@
 import { wildTags } from './wildMatch'
-import { chime, rareChime } from '../../utils/audio'
+import { chime, rareChime, voiceChime, voiceLowChime } from '../../utils/audio'
 import { pctText } from '../../utils/format'
 
 // —— 稀有宠出现提醒 ——
@@ -29,9 +29,17 @@ export function fireWildNotify(p, rangeRules = [], gone = '') {
   // 否则会出现「通知里写着 98.000% 其实是 97.9995」这种对不上的怪事。
   if (p.weightPct != null) parts.push(`体重 ${pctText(p.weightPct)}`)
   parts.push(`X${p.x} Y${p.y} Z${p.z}`)
-  // 异色/炫彩是全场最稀有,响更尖更醒目的升级音;其余稀有类别(污染/奖牌四件套)响普通提示音。
-  const ks = p.kinds || []
-  ;(ks.includes('shiny') || ks.includes('colorful')) ? rareChime() : chime()
+  // 提示音按稀有度分档,一听就能分辨:
+  //   - +100 婉转声(满声) → 上行五连;−100 粗嗓门(负满声) → 下行五连;
+  //   - 异色/炫彩 → 高八度三连(最稀有);
+  //   - 其余(大块头/小不点/污染等) → 普通三连。
+  // 满声用原始 voice 判(不是 kinds 的 high/low:那是 >=96 的区间,包含 97/98/99)。
+  if (p.voice === 100) voiceChime()
+  else if (p.voice === -100) voiceLowChime()
+  else {
+    const ks = p.kinds || []
+    ;(ks.includes('shiny') || ks.includes('colorful')) ? rareChime() : chime()
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted') return
   try {
     const n = new Notification(title, { body: parts.join(' · '), tag: 'wild-' + p.id, renotify: true })

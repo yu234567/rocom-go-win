@@ -9,6 +9,8 @@ const NO_POIS = { kinds: [], pois: [], zones: [] }
 // 导出给 useGathers 复用:那边判断「这是不是采集物点位」要用同一个键,
 // 两处各写一份字符串,改一处漏一处就会静默错(表现为筛选对某个图层失效)。
 export const GATHER_KIND = 'gather'
+// POI 采集物候选点图标的尺寸存储键(与「实时采集物」那套分开)。
+const POI_GATHER_PX_KEY = 'map.poiGatherPx'
 
 // —— POI 图层(炼金釜/魔力之源/守护地/眠枭庇护所/眠枭之星/不咕钟零件)——
 // 点位与图标由后端按场景下发(GET /api/pois,u/v 已按底图投影,同玩家位置那套),前端只管开关与摆放。
@@ -35,7 +37,7 @@ const ST_UNCOLLECTED = 1 // 收到过实体 ⇒ 还在,未收集
 const ST_COLLECTED = 2   // 走近了却没实体 ⇒ 已收集
 
 // usePois 管理某场景的 POI 图层:点位/图层开关/可收集点(星星/零件)收集状态,返回筛好的可绘制标记。
-export function usePois(account, res) {
+export function usePois(account, res, pickedGathers) {
   // poi 是当前场景的图层清单与点位;poiOn 是已开启的图层键集合。
   const [poiOn, setPoiOn] = useState(() => new Set(loadKeys(POI_LS_KEY) || []))
   const poiPicked = useRef(loadKeys(POI_LS_KEY) !== null) // 用户是否手动选过(未选过则跟随后端默认)
@@ -95,7 +97,11 @@ export function usePois(account, res) {
   // 想知道「此刻能采什么」有实时采集物图层(见 useGathers.js),它只画服务器
   // 当下真下发的那几个(实测刷出率三到四成)。候选点仍随 /api/pois 下发(后端按场景给),
   // 但前端一个也不画:面板里已没有「全部画出来」这个开关,下面 marks 里再挡一道。
-  const kinds = useMemo(() => poi.kinds.filter((k) => k.num > 0 && k.k !== GATHER_KIND), [poi])
+  // 采集物(gather)图层也列进面板:它们是**全图固定的刷新点位**(当前场景 3685 个),
+  // 与「实时采集物」(此刻视野里真刷着的实体)是两回事 —— 前者回答「哪儿会有」,
+  // 后者回答「这会儿有」。gather 的 on 为 null(不默认开),3685 个点会糊屏,
+  // 需要查缺补漏时手动打开。
+  const kinds = useMemo(() => poi.kinds.filter((k) => k.num > 0), [poi])
   const iconOf = useMemo(() => Object.fromEntries(poi.kinds.map((k) => [k.k, k.icon])), [poi])
   const doneZones = useMemo(
     () => new Set((poi.zones || []).filter((z) => z.tot > 0 && z.got >= z.tot).map((z) => z.camp)),
@@ -137,20 +143,70 @@ export function usePois(account, res) {
   // marks 顺带把「已确认还在」(收集模式高亮)的布尔算好挂到副本上(sure):渲染层直接读,
   // 替代每标记每渲染调 isSure。依赖只有 poi/开关/收集状态,位置推送不碰这些。
   const marks = useMemo(() => {
-    // 收集模式下隐藏「已收集」的点:逐点确认过的,或候选区域(p.zone 列表)全部收满的。其余一律显示。
+    // [临时调试] 把 picked 状态暴露到 window,便于在控制台核对。
+    if (typeof window !== 'undefined') {
+      window.__poiDbg = {
+        pickedSize: pickedGathers ? pickedGathers.size : -1,
+        pickedArr: pickedGathers ? [...pickedGathers].slice(0, 10) : null,
+        poiGatherCount: poi.pois.filter((x) => x.k.startsWith('gather:')).length,
+        poiOnGather: [...poiOn].filter((k) => k.startsWith('gather:')).length,
+        samplePoiR: poi.pois.filter((x) => x.k.startsWith('gather:')).slice(0, 5).map((x) => x.r),
+      }
+    }
+    // 收集模式:已收集的点**淡化到 30% 透明**而不是隐藏 —— 留着才知道「这儿采过」,
+    // 全隐藏会让图上只剩未采集的,反而看不出哪些是来时还没到的(查缺补漏要靠对比)。
     const collected = (p) => starSt[p.r] === ST_COLLECTED || (p.zone?.length > 0 && p.zone.every((c) => doneZones.has(c)))
     return poi.pois
       .filter((p) => {
-        // 候选点一律不画:开关已从面板移除(见 kinds 的注释),这里再挡一道,
-        // 免得用户早先手动开过、localStorage 里留着 'gather' 又画满一屏。
-        if (p.k === GATHER_KIND) return false
+        // 采集物候选点位(gather)是**全图固定刷新点**,由面板的「采集物」开关控制
+        // (默认关);其余图层原本就被面板开关统一管着。
         if (!poiOn.has(p.k)) return false
-        if (!p.r || !collectOn.has(p.k)) return true
-        return !collected(p)
+        return true
       })
       // 采集物每个点自带品种图标(p.i,后端已拼好路径);其余图层共用图层图标。
-      .map((p) => ({ ...p, icon: p.i || iconOf[p.k], sure: collectOn.has(p.k) && starSt[p.r] === ST_UNCOLLECTED }))
-  }, [poi, poiOn, collectOn, starSt, doneZones, iconOf])
+      .map((p) => {
+        const sure = collectOn.has(p.k) && starSt[p.r] === ST_UNCOLLECTED
+        // 采集物点位:命中 gathers 推来的「已采到过」集合就淡化(查缺补漏的核心)。
+        // 星星/零件仍走原来的收集状态判定。
+        const done = p.k.startsWith('gather:')
+          ? !!(pickedGathers && p.r && pickedGathers.has(p.r))
+          : (collectOn.has(p.k) && collected(p))
+        return { ...p, icon: p.i || iconOf[p.k], sure, done }
+      })
+  }, [poi, poiOn, collectOn, starSt, doneZones, iconOf, pickedGathers])
 
-  return { kinds, iconOf, marks, zoneStats, poiOn, togglePoi, collectOn, toggleCollect }
+  // 采集物品种折叠区:43 个品种全展开会把侧栏撑到两屏,默认收起。
+  const [gatherOpen, setGatherOpen] = useState(false)
+  const toggleGatherOpen = () => setGatherOpen((v) => !v)
+  // setGatherAll 一键勾选/取消全部采集物品种(43 个逐个点太累)。
+  const setGatherAll = (on) =>
+    setPoiOn((prev) => {
+      const next = new Set(prev)
+      for (const k of poi.kinds) {
+        if (!k.k.startsWith('gather:')) continue
+        if (on) next.add(k.k)
+        else next.delete(k.k)
+      }
+      return next
+    })
+
+  // 采集物候选点(gather:)的图标尺寸(px)。与「实时采集物」那套分开调:
+  // 候选点数量大(3685)、常需要压小些避免糊屏,而实时那几个要看得清。
+  const [gatherPx, setGatherPx] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem(POI_GATHER_PX_KEY) || '', 10)
+      return Number.isFinite(v) && v >= 12 && v <= 64 ? v : 26
+    } catch { return 26 }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(POI_GATHER_PX_KEY, String(gatherPx)) } catch { /* 忽略 */ }
+  }, [gatherPx])
+  const growGatherPx = () => setGatherPx((v) => Math.min(64, v + 2))
+  const shrinkGatherPx = () => setGatherPx((v) => Math.max(12, v - 2))
+
+  return {
+    kinds, iconOf, marks, zoneStats, poiOn, togglePoi, collectOn, toggleCollect,
+    gatherOpen, toggleGatherOpen, setGatherAll,
+    gatherPx, growGatherPx, shrinkGatherPx,
+  }
 }

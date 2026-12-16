@@ -22,7 +22,7 @@ export const SIZES = {
   nest: 34,          // .map-nest
   nestEmpty: 26,     // .map-nest.empty
   nestEgg: 20,       // .map-nest-egg(挂右上,略微出框)
-  arrow: 30,         // .map-arrow 内的 svg
+  arrow: 40,         // .map-arrow 内的 svg(与 useMapEngine 的 40×40 一致)
   markBadge: 16,     // .map-wild-mark 角标圆盘
   markBadgeIcon: 10, // 角标内的图标
   routeWidth: 2.5,   // .map-routes path stroke-width
@@ -108,6 +108,15 @@ export function frameSig(snap) {
   return [
     snap.sceneImg || '', snap.layerImg || '',
     snap.w, snap.h, snap.zoom, pos, coord,
+    // rawPos:服务器推来的原始位置。主图 RAF 静止时会停,snap.player(平滑位置)随之冻结,
+    // 不带上它小窗就会一直停在旧画面上(用户实测「只有 Ctrl+R 才更新」)。
+    snap.rawPos || '',
+    // 纯**绘制参数**也必须进签名:它们变了画面就得重画,但玩家没动、位置也没变,
+    // 少了这几项小窗会停在旧样子上(用户实测:改「采集物图标大小」后小窗不变,
+    // 要关掉画中画重开才生效)。
+    snap.gatherIconPx || 0,
+    snap.poiGatherPx || 0,
+    snap.gatherScale || 0,
     snap.paintVer || 0,
     ...(snap.sigMarks ? snap.sigMarks.map(refId) : []),
   ].join('|')

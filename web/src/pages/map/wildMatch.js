@@ -51,6 +51,10 @@ export const wildTagText = (p, rangeRules = []) =>
 // 故「双牌」= 命中其中任意两条,不再限定「体重族+嗓音族各一」。
 export function wildShown(p, on, rangeRules, dual) {
   const kinds = p.kinds || []
+  // 异色/炫彩与 ±100 满声属**最高优先级**:不受图层开关与区间规则约束,一定会画出来。
+  // 理由:这几类最稀有,用户不会想「先配好规则才能看见」——满声个体本来就没几个,
+  // 再让它们依赖规则开关,实际表现就是「满音没提示音/图上没标记」。
+  if (isPrecious(p)) return true
   const minHits = dual ? 2 : 1
   return (
     WILD_LAYERS.some((l) => on.has(l.k) && l.kinds.some((k) => kinds.includes(k))) ||

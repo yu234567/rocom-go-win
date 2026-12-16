@@ -2,6 +2,7 @@ import { useState, useCallback, useContext, useEffect } from 'react'
 import { MapEngineContext } from '../../context'
 import { MapViz } from './useMapEngine.jsx'
 import LayerPanel from './LayerPanel'
+import { useHealth } from './useHealth'
 
 // 实时地图页:外壳 = 图层抽屉 + MapViz(地图本体,引擎在 useMapEngine)。
 // 图层栏所有宽度统一为侧滑抽屉(对齐手机端):右上角 ☰ / 遮罩 / ✕ 控制开合。
@@ -41,10 +42,32 @@ export default function MapPage() {
   }, [engine])
 
   // 引擎未就绪(不在 Provider 下):渲染占位,等 Provider 挂上。
-  if (!engine) return null
+	if (!engine) return null
 
-  return (
-    <div className="map-page">
+	// 抓包自检:密钥失效/网卡选错/没拿到场景时,把结论直接摆在页面上。
+	const health = useHealth(engine.account)
+
+	return (
+		<div className="map-page">
+			{/* 只在真有问题时出现 —— 正常情况下完全不占位(不打扰)。 */}
+			{health && !health.ok && health.hint && (
+				<div className="map-health" role="alert">
+					<b>抓包状态异常</b>
+					<span>{health.hint}</span>
+				</div>
+			)}
+			{/* 传送后服务器补快照要 2~3 秒,这几秒地图上没有采集物 ——
+			    给一句话说明,免得被当成「这里没货」或功能坏了。 */}
+			{engine.gathers?.loading && (
+				<div className="map-health map-health-info" role="status">
+					<b>正在加载周围采集物…</b>
+					{/* 实测:同场景传送时服务器**不发**周边实体快照(0x014a),
+					    只有重连/重登走完整进场景流程才发;否则要等玩家走动跨过 AOI 边界,
+					    服务器才按增量下发(0x0414 actor_enter)。所以这里的文案要给出
+					    「走几步」这个真实可行的动作,而不是含糊地说「等一下」。 */}
+					<span>同场景传送后服务器不下发周围实体:走几步即可加载</span>
+				</div>
+			)}
       <div className="map-layout">
         <LayerPanel pois={engine.pois} wilds={engine.wilds} gathers={engine.gathers}
           paint={engine.paint} routes={engine.routes}

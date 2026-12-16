@@ -94,7 +94,15 @@ export default function PetCard({ p, selected, itemProps }) {
         <div className="pt-head">
           <div className="pt-head-text">
             <div className="pt-name">{p.name || p.species}<Gender g={p.gender} /></div>
-            <div className="pt-sub">{p.species}{p.book ? ` · #${p.book}` : ''}</div>
+            {/* 副标题只在「名字与品种不同」或「有图鉴号」时出现:名字==品种时再写一遍
+                纯属重复(截图里「小灵菇」上下各一次),看着像 bug。 */}
+            {(p.name && p.name !== p.species) || p.book ? (
+              <div className="pt-sub">
+                {p.name && p.name !== p.species ? p.species : ''}
+                {p.name && p.name !== p.species && p.book ? ' · ' : ''}
+                {p.book ? `#${p.book}` : ''}
+              </div>
+            ) : null}
           </div>
         </div>
 

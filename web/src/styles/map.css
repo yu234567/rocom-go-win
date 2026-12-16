@@ -3,10 +3,19 @@
    子元素不算「确定高度」导致塌陷)。仅地图页把 .content 变 flex 列(:has 作用域,不影响他页)。 */
 /* 地图页不受 .content 的阅读栏宽限制(见 shell.css):地图是「看范围」的东西,
    多一屏可见面积就少划一次,居中留白对它只有坏处。 */
-.content:has(.map-page) { display: flex; flex-direction: column; max-width: none; }
-.map-page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* 地图页**去掉 .content 的 padding**:四周留白会在地图边缘露出版心背景(用户看到的
+   「下方一条黑边」就是它 —— 12~16px 的内边距)。地图自己铺满整个内容区,不需要留白。 */
+/* 地图页**禁止整页滚动**:任何情况下 body/html 都不该出现滚动条 ——
+   一旦能滚，地图下方就会露出 body 的深色背景，看起来就是「黑边」。
+   这是最后一道保险：即使上面某一层高度算错，也不会滚出黑底。 */
+html:has(.map-page), body:has(.map-page) { overflow: hidden; height: 100%; }
+.content:has(.map-page) {
+  display: flex; flex-direction: column; max-width: none;
+  min-height: 0; overflow: hidden; padding: 0;
+}
+.map-page { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; position: relative; }
 /* 图层抽屉盖在地图上(所有宽度统一,对齐手机端):地图独占整行,抽屉 fixed 滑入/滑出。 */
-.map-layout { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr; }
+.map-layout { flex: 1 1 0%; min-height: 0; display: grid; grid-template-columns: 1fr; grid-template-rows: 1fr; }
 /* 图层栏 = 全宽度侧滑抽屉:fixed 盖在 .map-vp 之上(z-index --z-drawer);折叠态 transform 滑出屏幕左缘。
    必须用 .map-filters(而非 .filters)限定:宠物列表等普通页面桌面仍是常驻左列,仅移动端进抽屉
    (见 panel.css 的 media query)。视觉样式同 panel.css 的移动端抽屉,另加桌面已有的毛玻璃与渐变标题。 */
@@ -104,24 +113,49 @@
    z-index 必须显式给(哪怕只是 0):建立层叠上下文,把整幅地图连同其浮层钉在低层。
    否则它与顶栏同级(<header> 在 <main> 之前,同级时 DOM 后者胜),地图内的资料卡会
    连顶栏带二级菜单一起盖住 —— 这是「二级菜单跑到下层区域」的根因。 */
-.map-vp {
-  position: relative;
-  z-index: var(--z-vp);
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-  touch-action: none;         /* 自行处理平移/捏合,禁用浏览器默认手势 */
-  cursor: grab;
-  box-shadow: var(--shadow), inset 0 0 0 1px rgba(255, 255, 255, .03), inset 0 1px 0 rgba(255, 255, 255, .05);
+  /* 抓包自检提示条:密钥失效/网卡选错时直接告诉用户该怎么办,不用翻日志。
+   定位在视口顶部、不吃指针事件(不挡地图拖动)。 */
+.map-health {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  z-index: var(--z-ctrl, 20); display: flex; gap: 8px; align-items: center;
+  max-width: min(680px, calc(100% - 24px)); padding: 8px 14px; border-radius: 10px;
+  background: rgba(180, 60, 40, .92); color: #fff; font-size: 13px; line-height: 1.4;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .35); pointer-events: none;
 }
+/* 中性提示(不是错误):传送后等服务器补快照那几秒。 */
+.map-health-info {
+  background: rgba(40, 70, 110, .92);
+}
+
+.map-health b { flex: none; font-weight: 700; }
+.map-health span { opacity: .95; }
+
+.map-vp {
+    position: relative;
+    z-index: var(--z-vp);
+    /* ⚠️ 只用 flex 撑满,**不要写 height:100%** —— 父级 .map-page 是 flex 项(高度不确定),
+       百分比高度对它无效,反而会覆盖 flex:1 让地图塌成内容高度、下方露出黑底。
+       min-height:0 让 flex 项能被子内容压缩(否则撑不回去)。 */
+    flex: 1 1 0%;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    /* 地图铺满整块区域时不再需要圆角与描边:圆角处会露出一圈版心黑底。 */
+    overflow: hidden;
+    touch-action: none;         /* 自行处理平移/捏合,禁用浏览器默认手势 */
+    cursor: grab;
+  }
 .map-vp:active { cursor: grabbing; }
 /* 地图层用 transform 平移(合成器/GPU 操作,不触发布局);提升为独立合成层,底图+层图+标记
    作为一张纹理整体平移,消除底图与层图移动先后。缩放仍改 width/height(全分辨率栅格化,不模糊)。 */
-.map-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.map-world {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform;
+  /* 兜底:inline style 给的 mapPx 若因首帧 vp 尺寸为 0 而算小,地图会缩成一小块、
+     下方露出整块黑底(用户反复反馈的「缩放后有黑边」)。这里强制至少铺满视口,
+     地图只会更大不会更小,超出部分被 .map-vp 的 overflow:hidden 裁掉。 */
+  min-width: 100%; min-height: 100%;
+}
 .map-base { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
 /* 高清底图叠加层:同一张地图的 2 倍分辨率素材,只覆盖大陆与近海(远海透明),
    故叠在标准底图之上而非替换它(见 internal/gamedata/map.go 的 MapImageHD)。
@@ -165,7 +199,9 @@
    箭头是「我在哪」的常驻指示,须优先于临时资料卡 —— 故用 --z-ctrl 而非 --z-tip。 */
 .map-arrow { position: absolute; left: 0; top: 0; z-index: var(--z-ctrl); pointer-events: none; will-change: transform; }
 /* 箭头本体:静态投影。刻意**不参与动画** —— 理由见下方 ::before。 */
-.map-arrow svg { display: block; position: relative; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+/* contrast/brightness 拉高 50%:原色在浅色草地/雪地上偏灰,显得不醒目(用户反馈)。
+   saturate 一并提一点,红色箭头才「红」得出来。 */
+.map-arrow svg { display: block; position: relative; filter: contrast(1.5) brightness(1.1) saturate(1.4) drop-shadow(0 1px 3px rgba(0,0,0,.65)); }
 /* 呼吸光晕:伪元素 + radial-gradient,只动 opacity 与 transform: scale。
 
    原实现是动画 filter 的 drop-shadow(模糊半径 4px → 9px),而**filter 每帧变化会强制重绘**:
@@ -331,13 +367,20 @@
    解包图标**不是方的**(魔力之源 54×66、庇护所 62×58…),故只定高、宽度按原始比例自适应
    (width:auto + height 固定);写死等宽高会把竖长的图标横向拉伸。 */
 .map-poi {
-  position: absolute; width: auto; height: 26px;
+  position: absolute; width: auto; height: var(--poi-h, 26px);
   transform: translate(-50%, -50%);
   user-select: none; -webkit-user-drag: none;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
 }
 /* 收集模式下「已确认还在」的可收集点(星星/零件):描一圈金色,与尚未走到过的候选点区分开。 */
 .map-poi.sure { filter: drop-shadow(0 0 3px var(--c-star)) drop-shadow(0 0 6px var(--c-star)); }
+/* 收集模式下「已采集」的点:透明度 60% + 灰度 20%(用户要求只加 20% 灰度)。
+   留着是为了查缺补漏 —— 图上能看出哪些已采、哪些还没,而不是把它们直接抹掉。
+   ⚠️ 不再叠加 scale:缩小会让密集区里的点错位、看着像「少了一个」。 */
+.map-poi.collected {
+  opacity: .5 !important;
+  filter: grayscale(.2) !important;
+}
 
 /* 实时采集物(此刻真刷着的那几个)。与 .map-poi 同源同形,但**加一圈亮边把它抬出来**:
    图标是背包物品图,没有这圈亮边就和底图上的贴图混在一起了。
@@ -414,6 +457,13 @@
    这两种是全场最稀有的类别,普通野生宠 22px、普通稀有 30px,异色/炫彩放大到 40px,
    再套一圈沿边缘旋转的渐变光环(conic-gradient 遮罩出细环)与呼吸式发光,一眼跳出来。
    光环用 ::before 做旋转环(在 .rare-halo 上),主体仍保持圆形裁切。 */
+/* 「稀有精灵」尺寸覆盖:异色/炫彩/污染/±100 满声四类都会被渲染层写上 --rare-size。
+   用一条独立规则统一接管，避免只有 .rare(异色/炫彩)能调、污染与满声调不动。
+   默认 32px(普通 30px 的约 107%)，上限 208px。 */
+.map-wild[style*="--rare-size"] {
+  width: var(--rare-size); height: var(--rare-size);
+}
+
 .map-wild.rare {
   width: 40px; height: 40px;
   border-width: 0; /* 去掉默认细描边,改由光环承接主色 */
@@ -501,7 +551,16 @@
   to { transform: rotate(360deg); }
 }
 /* 已离开 AOI:位置只是最后所见,压暗以示不可信。 */
-.map-wild.stale { opacity: .4; filter: grayscale(.6); }
+.map-wild.stale { opacity: .6; filter: grayscale(.35); }
+/* 所有「最后所见」(已离开视野)的野生宠都加一圈红圈 —— 灰点太小、跑远了回头找不到,
+   半透明 + 缩小的灰点在地图上太不显眼,跑远了回头根本找不到(用户实测)。
+   红圈用 box-shadow 而非 border:不改变布局尺寸,不会让密集区错位。 */
+.map-wild.stale-rare {
+  opacity: .85;
+  filter: grayscale(.2);
+  box-shadow: 0 0 0 2px #ff3b30, 0 0 8px 2px rgba(255, 59, 48, .55);
+  border-radius: 50%;
+}
 /* 管理员注入的稀有精灵:轻微闪烁提示其可撤销;区别于真实野生宠。 */
 @keyframes map-wild-inject-pulse {
   0%, 100% { filter: drop-shadow(0 0 2px rgba(255, 215, 0, .6)); }
@@ -518,7 +577,7 @@
   cursor: default;
 }
 .map-wild-all:hover { transform: translate(-50%, -50%); filter: grayscale(.4); }
-.map-wild-all.stale { opacity: .25; }
+.map-wild-all.stale { opacity: .6; }
 
 /* 野生宠物资料卡:点一下标记弹出(触屏没有 hover 时的等价物),悬在该标记正上方。
    内容比悬浮那行全:名称/Lv、标签、体重/嗓音、坐标;pointer-events:none 免得挡住
