@@ -858,3 +858,17 @@ NPC 作为桌宠效果一般，整理当前分支对比 master 有哪些对宠�
 前两条 IN 列表和 boxpos 排序的优化均采纳
 宠物位置调整写入成本较高，那就仅保留第一项优化
 ```
+
+### 2026-12-29-v4.9.230
+```md
+v4.9.230 (2026-12-29)
+
+- 抓包上传云端: 顶栏「上传云端」把 pcap 转 Hodor「消息」文本, 上传官方网页「文件上传」入口
+  (api.danking.cn:18443/miniapp/api/v3/hodor-upload, 无需凭据), 轮询到 persisted
+- 新增 internal/hodor (pcap -> TCP 重组 -> GCP 分帧 -> Hodor 文本), internal/server/api_hodor.go api_upload.go
+- 前端顶栏新增 UploadCloudBtn.jsx; pcap 按钮文案统一「开始抓包 / 抓包中」
+- 移除旧安卓凭据上传通道(capture_upload.go, X-Collector-* 头) 和已不触发的伪造 RST 死代码
+- 补全 4.7.0 以来未入库的源码 / 新版宠物图(webp)
+- CI: reset.go 拆分 windows/other build tag, Linux 不再依赖 libpcap
+- .gitignore: /backup/ /web/*.png /web/*.mjs *.syso *.bak
+```
