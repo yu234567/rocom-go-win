@@ -302,16 +302,6 @@ func (e *Engine) process(src *gopacket.PacketSource, linkType layers.LinkType) {
 			}
 			e.writeDump(ci, data, linkType)
 		}
-		// 「重连游戏」按钮:如果正在请求断开,收到这个最新的服务器包就立刻发 RST
-		// (必须用最新的 Seq,见 reset.go 的注释)。放在 droppedBySelfIP 之前:
-		// 即使这条流被去重规则跳过也要处理。
-		if int(tcp.SrcPort) == e.Port && len(tcp.Payload) > 0 {
-			if ip4, ok := netLayer.(*layers.IPv4); ok {
-				if eth, ok := pkt.Layer(layers.LayerTypeEthernet).(*layers.Ethernet); ok {
-					maybeRstFromPacket(ip4, tcp, eth, len(tcp.Payload))
-				}
-			}
-		}
 		if e.droppedBySelfIP(netLayer.NetworkFlow()) {
 			continue // SNAT 后的重复副本(源/目的为本机或网关 IP)
 		}

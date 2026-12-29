@@ -159,9 +159,6 @@ func (e *Engine) RunLive(iface string, skipSelf bool) error {
 		return fmt.Errorf("打开网卡 %q 失败(需管理员权限 + Npcap): %w", iface, err)
 	}
 	defer handle.Close()
-	// 给「重连游戏」准备一个独立的写句柄(与抓包读句柄分开)。
-	setRstHandle(iface)
-
 	// 只抓游戏端口,减少负载(Npcap 的 BPF 过滤)
 	filter := fmt.Sprintf("tcp port %d", e.Port)
 	if err := handle.SetBPFFilter(filter); err != nil {
