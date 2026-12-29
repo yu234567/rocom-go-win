@@ -1,3 +1,5 @@
+//go:build windows
+
 package capture
 
 // 「重连游戏」:用已在运行的 Npcap 句柄发一个伪造的 TCP RST 包,让本机的
