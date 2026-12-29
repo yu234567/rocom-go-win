@@ -49,8 +49,26 @@ type Server struct {
 	// captureStats:抓包引擎健康快照的来源(见 SetCaptureStats)。
 	captureStats func() CaptureStats
 
+	// pcapCtrl:运行期导出原始抓包(.pcap)的控制回调,由 main 注入(见 SetPcapControl)。
+	// 用回调而非直接持有 *capture.Engine:与 captureStats 同理,server 不依赖抓包实现。
+	pcapCtrl PcapControl
+	// reconnectHook:断开当前游戏连接(让客户端重连、重新协商会话密钥)。
+	// 导出抓包时自动调一次,保证 pcap 里有 0x1002 ACK 密钥包(见 SetReconnectHook)。
+	reconnectHook func() (bool, string)
+
+	// clearWilds:清空某账号当前场景的野生宠标记(内存 tracker + 库里的持久记录),
+	// 由管线注册(见 pipeline 的 SetClearWildsHook)。地图侧栏「一键清理稀有精灵
+	// 图标」按钮走它 —— 那是用户主动要清屏,与「换场景自动作废」是两回事。
+	clearWilds func(account string)
+
+	// importPreset:从 exe 拖入的 web 预设暂存区(见 api_preset.go)。
+	// exe 收到拖进来的 JSON 后调用 SetWebPreset,前端在 #/import-preset 页取走
+	// 并写进 localStorage —— localStorage 只能由页面脚本写,exe 无法直接落盘。
+	presetMu     sync.Mutex
+	pendingPreset map[string]any
+
 	adminMu    sync.Mutex
-	adminToken string // 管理员会话令牌;服务重启后失效需重新登录
+	adminToken string // 管理员会话令牌(无密码后不再使用;保留字段兼容)
 
 	merchantMu sync.Mutex // 远行商人回源互斥:并发请求/定时任务同时缺缓存时,只放行一次回源(见 merchant.go)
 
@@ -75,6 +93,8 @@ type Server struct {
 	// 既省掉重复的握手与认证,又不增加并发连接(QQ 邮箱对并发连接敏感,见 state.go)。
 	// 凭据可被管理面板在运行期改(见 smtpSender.setCredentials)。
 	smtp *smtpSender
+	// 原生悬浮窗(点击穿透)的帧与开关状态,见 overlay.go。
+	overlay overlayState
 
 	// 运行期配置(管理面板可改,见 api_admin_config.go)。
 	// envPath 是配置**唯一**的落盘位置(systemd 的 EnvironmentFile,由 deploy.sh 生成);
@@ -191,6 +211,23 @@ type CaptureStats struct {
 // 而且离线回放等场景根本没有 Engine。
 func (s *Server) SetCaptureStats(fn func() CaptureStats) { s.captureStats = fn }
 
+// PcapControl 是运行期导出抓包(.pcap)的控制接口,由 main 用 capture.Engine 实现注入。
+type PcapControl struct {
+	Start  func(path string) error       // 开始导出到 path(可覆盖已有文件)
+	Stop   func() (int64, string)        // 停止导出,返回 (包数, 文件路径)
+	Status func() (bool, int64, string)  // (是否导出中, 已写包数, 文件路径)
+}
+
+// SetPcapControl 注入 pcap 导出控制(未注入时相关接口返回不可用)。
+func (s *Server) SetPcapControl(c PcapControl) { s.pcapCtrl = c }
+
+// SetReconnectHook 注入「断开当前游戏连接」的实现(main 里接 capture 的 Break* 函数)。
+//
+// 为什么需要它:导出抓包时若连接早已建立,握手期的 0x1002 ACK(带会话密钥)不在文件里,
+// 导出的 pcap 只有 0x4013 密文,别的工具解不开。所以点「开始抓包」后要**自动断开一次
+// 游戏连接**,让客户端重连、把新密钥录进来,用户不必再手点「重连游戏」。
+func (s *Server) SetReconnectHook(fn func() (bool, string)) { s.reconnectHook = fn }
+
 // CaptureStats 返回最近一次抓包健康快照(未注入时全 0)。
 func (s *Server) CaptureStats() CaptureStats {
 	if s.captureStats == nil {
@@ -255,6 +292,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/pois", s.handlePois)
 	s.mux.HandleFunc("GET /api/gathers", s.handleGathers)
 	s.mux.HandleFunc("GET /api/wildpets", s.handleWildPets)
+	s.mux.HandleFunc("DELETE /api/wildpets", s.handleClearWildPets)
+	// web 预设导入:exe 拖入 JSON → 暂存 → #/import-preset 页取走写 localStorage
+	// (localStorage 只能由页面写,原生进程改不了)。
+	s.mux.HandleFunc("GET /api/preset/web", s.handleWebPresetGet)
+	s.mux.HandleFunc("PUT /api/preset/web", s.handleWebPresetPut)
+	s.mux.HandleFunc("GET /api/dragons", s.handleDragons)
 	// 曾有 DELETE /api/wildpets(清空野生宠标记),已删除:换场景/传送本就整份作废
 	// (见 pipeline.resetWilds),走出 AOI 的灰点又有 4 小时 TTL 兜着,前端另有
 	// 「不画已离开视野的」开关 —— 手动清空只剩「不想看这些灰点了」这一种用处,
@@ -289,6 +332,7 @@ func (s *Server) routes() {
 	// 孵化倍率实测:玩家点「开始测速」→ 游戏内开两次孵蛋器 → 后端取差分
 	s.mux.HandleFunc("POST /api/hatch/speed", s.handleHatchSpeed)
 	s.mux.HandleFunc("GET /api/handbook-glasses", s.handleHandbookGlasses)
+	s.mux.HandleFunc("GET /api/pet-book", s.handlePetBook)
 	s.mux.HandleFunc("GET /api/merchant", s.handleMerchant)
 	s.mux.HandleFunc("GET /api/merchant/sub", s.handleMerchantSub)
 	s.mux.HandleFunc("POST /api/merchant/sub", s.handleMerchantSub)
@@ -320,7 +364,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/admin/web-addr/confirm", s.handleAdminWebAddrConfirm)
 	s.mux.HandleFunc("POST /api/admin/web-addr/revert", s.handleAdminWebAddrRevert)
 	s.mux.HandleFunc("GET /api/stream", s.handleStream)
+	s.mux.HandleFunc("POST /api/overlay/show", s.handleOverlayShow)
+	s.mux.HandleFunc("POST /api/overlay/hide", s.handleOverlayHide)
+	s.mux.HandleFunc("POST /api/overlay/frame", s.handleOverlayFrame)
+	s.mux.HandleFunc("GET /api/overlay/status", s.handleOverlayStatus)
 	s.mux.HandleFunc("POST /api/debug/parse", s.handleDebugParse)
+	// 运行期 pcap 导出(导出抓到的原始包给用户下载/回放)
+	s.mux.HandleFunc("GET /api/pcap/status", s.handlePcapStatus)
+	s.mux.HandleFunc("POST /api/pcap/toggle", s.handlePcapToggle)
+	s.mux.HandleFunc("GET /api/pcap/download", s.handlePcapDownload)
+	s.mux.HandleFunc("GET /api/upload/files", s.handleUploadFiles)
+	s.mux.HandleFunc("GET /api/upload/status", s.handleUploadStatus)
+	s.mux.HandleFunc("POST /api/upload/import", s.handleUploadImport)
+	// 一键上传:转成官方网页「文件上传」接受的 Hodor 消息文本后直接上传(无需凭据)
+	s.mux.HandleFunc("POST /api/upload/hodor", s.handleHodorUpload)
 	// 宠物图片(embed 的 webp,路径如 /img/HeadIcon/3001.webp);长缓存,内容随版本变更。
 	imgFS := http.FileServerFS(gamedata.ImageFS())
 	s.mux.Handle("GET /img/", http.StripPrefix("/img/", cacheControl(imgFS, "public, max-age=86400")))

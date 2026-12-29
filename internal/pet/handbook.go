@@ -13,6 +13,16 @@ type GlassCollect struct {
 	GlassValue int32  // 普通: (粒子id<<20)|配色id; 隐藏: 1/2/3 赛季、1000 黑白
 }
 
+// CatchCollect 是一个品种的图鉴捕捉统计(PetCatchInfo)。
+//
+// 与 GlassCollect 的区别:GlassCollect 只覆盖**有炫彩变体**的品种(共 169 个),
+// 而 PetCatchInfo 是图鉴本身的捕捉计数,覆盖全部已捕捉过的品种 —— 精灵图鉴页
+// 「收集了就亮」要靠它,不能拿 GlassCollect 顶替(没有炫彩的品种会永远不亮)。
+type CatchCollect struct {
+	PetBaseID uint32 // 品种(pet_base_id)
+	Success   uint32 // 图鉴记录的成功捕捉次数(0=没收集)
+}
+
 // ParseHandbookGlasses 从登录数据(ZoneLoginRsp 的 PlayerPetInfo.pet_handbook)递归解析全部
 // 图鉴炫彩收集。handbook 结构(实测,与 all.pb 一致):PetHandbook.#2 record_collection 组 →
 // #1 handbook_id / #2 record 组 → HandbookRecord.#1 pet_base_id / #20 glass_infos /
@@ -22,6 +32,33 @@ func ParseHandbookGlasses(body []byte) []GlassCollect {
 	var out []GlassCollect
 	wire.Walk(body, func(v []byte) bool { return !tryHandbookRecord(v, &out) })
 	return out
+}
+
+// ParseHandbookCatches 从同一条登录数据里解析图鉴捕捉次数(PetCatchInfo)。
+//
+// 结构(与 all.pb 一致):PlayerPetInfo.#2 catch_info[] → PetCatchInfo
+// #1 pet_base_id / #2 success_count。它是「图鉴收没收到这只」的权威依据,
+// 覆盖全部已捕捉品种;而 GlassCollect 只覆盖有炫彩的品种。
+//
+// 判别:pet_base_id 落在合理区间(与 glass 同一口径),再取 success_count;
+// 两者都缺的消息直接跳过,不会误收其它带 #1/#2 的消息。
+func ParseHandbookCatches(body []byte) []CatchCollect {
+	var out []CatchCollect
+	wire.Walk(body, func(v []byte) bool { return !tryCatchInfo(v, &out) })
+	return out
+}
+
+func tryCatchInfo(b []byte, out *[]CatchCollect) bool {
+	base, ok := wire.Varint(b, 1)
+	if !ok || base < 1000 || base >= 100000 {
+		return false
+	}
+	success, ok := wire.Varint(b, 2)
+	if !ok {
+		return false
+	}
+	*out = append(*out, CatchCollect{PetBaseID: uint32(base), Success: uint32(success)})
+	return true
 }
 
 // tryHandbookRecord 尝试把 b 识别为图鉴记录(pet_base_id 合理区间 + 有玻璃列表组);

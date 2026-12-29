@@ -420,6 +420,20 @@ func pickBody(npcID uint64, optionID int32) []byte {
 	return protowire.AppendVarint(b, uint64(uint32(optionID)))
 }
 
+// pickBodyAt 在 pickBody 的基础上补上 npc_pt(5)。真实 0x0137 交互请求都带这个
+// 精确世界坐标;传送后 marks 为空时靠它反查采集点位。
+func pickBodyAt(npcID uint64, optionID int32, x, y, z int32) []byte {
+	b := pickBody(npcID, optionID)
+	var pt []byte
+	pt = protowire.AppendTag(pt, 1, protowire.VarintType)
+	pt = protowire.AppendVarint(pt, uint64(int64(x)))
+	pt = protowire.AppendTag(pt, 2, protowire.VarintType)
+	pt = protowire.AppendVarint(pt, uint64(int64(y)))
+	pt = protowire.AppendTag(pt, 3, protowire.VarintType)
+	pt = protowire.AppendVarint(pt, uint64(int64(z)))
+	return protowire.AppendBytes(protowire.AppendTag(b, 5, protowire.BytesType), pt)
+}
+
 // rewardBody 构造 s2c 0x0243 奖励通知:ret_info(1) → goods_change_info(4) → changes(1)。
 // withGoods=false 时**只给空壳 ret_info** —— 这是投掷落空时服务器的真实响应
 // (实测 len=22),空壳与否正是「采到了」与「落空了」的唯一区别。
@@ -613,7 +627,11 @@ func TestGathersPickIgnoresNonGather(t *testing.T) {
 	pushAt(p, t0.Add(500*time.Millisecond))
 
 	gatherPickAt(p, t0.Add(time.Second), 999999) // 一个不在采集物表里的 actor
-	// 未知 actor 会进 pendingQ(传送后实体没观测到也要能靠奖励反推),但不应带 rid。
+	// 未知 actor 且请求里没有采集点坐标(非采集物交互):不能占用待确认队列,
+	// 否则后面任意一次 0x0243 奖励都可能被误算成采集。
+	if q := len(p.conn(testSess).gathers.pendingQ); q != 0 {
+		t.Errorf("非采集物交互占用了待确认队列: %d 条", q)
+	}
 	if got := p.conn(testSess).gathers.pendingRefresh; got != 0 {
 		t.Errorf("未知 NPC 居然带上了刷新点 id = %d", got)
 	}
@@ -623,5 +641,56 @@ func TestGathersPickIgnoresNonGather(t *testing.T) {
 
 	if got := srv.GetLastGathers(testAcc); got == nil || len(got.Gathers) != 1 {
 		t.Errorf("交互了别的 NPC 却撤掉了采集物标记(标记数 = %d, 期望 1)", len(got.Gathers))
+	}
+}
+
+// TestGathersPickResolvesByNpcPt 传送后 marks 为空、actor 未知时,靠 0x0137 自带的
+// npc_pt 坐标反查到采集点,后续奖励仍要能精确记成已采。
+func TestGathersPickResolvesByNpcPt(t *testing.T) {
+	p, _ := newTestPipeline(t)
+	samples := gatherSamples(t, p.db)
+	tree := samples[0]
+	login(t, p, 1)
+	p.handle(msg(gcp.S2C, scene.OpEnterSceneRsp, enterSceneBody(1001, testRes, 0)))
+
+	t0 := time.Now()
+	// 故意不喂 actor 进入(AOI 快照缺失),只靠交互请求里的坐标。
+	p.handle(capture.Message{
+		Time:      t0.Add(time.Second),
+		Direction: gcp.C2S,
+		Opcode:    scene.OpNpcNextActReq,
+		Session:   testSess,
+		AppBody:   pickBodyAt(999998, 50091, tree.X, tree.Y, tree.Z),
+	})
+	rewardAt(p, t0.Add(3*time.Second), true)
+
+	if !p.acct(testAcc).gatherPicked[tree.R] {
+		t.Errorf("0x0137 带采集点坐标却没记进 picked(rid=%d)", tree.R)
+	}
+}
+
+// TestGathersUnrelatedRewardNoPick 没有采集交互时,任意物品奖励(捕捉/任务/活动)都不能
+// 凭空把附近的采集物标成已采 —— 0x0243 并不专属于采集。
+func TestGathersUnrelatedRewardNoPick(t *testing.T) {
+	p, srv := newTestPipeline(t)
+	samples := gatherSamples(t, p.db)
+	tree := samples[0]
+	login(t, p, 1)
+	p.handle(msg(gcp.S2C, scene.OpEnterSceneRsp, enterSceneBody(1001, testRes, 0)))
+
+	const id = 9250
+	t0 := time.Now()
+	p.handle(msg(gcp.S2C, scene.OpPlayActsNotify,
+		actsBody([][]byte{gatherActor(id, 50090, tree.R, tree.X, tree.Y, tree.Z)})))
+	pushAt(p, t0.Add(500*time.Millisecond))
+
+	rewardAt(p, t0.Add(2*time.Second), true)
+	pushAt(p, t0.Add(3*time.Second))
+
+	if got := srv.GetLastGathers(testAcc); got == nil || len(got.Gathers) != 1 {
+		t.Errorf("没有采集交互却撤掉了标记(标记数 = %d, 期望 1)", len(got.Gathers))
+	}
+	if p.acct(testAcc).gatherPicked[tree.R] {
+		t.Errorf("没有采集交互却把 rid=%d 记成了已采", tree.R)
 	}
 }

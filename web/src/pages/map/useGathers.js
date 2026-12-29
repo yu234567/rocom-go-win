@@ -42,6 +42,10 @@ const loadOn = () => {
 }
 
 // useGathers 管理实时采集物图层:订阅后端推送,按主开关决定画不画。
+//
+// 品种过滤**不在这里做**:候选点层(usePois)的「采集物」勾选组里取消某品种时,
+// useMapEngine 会在拿到 pois.hiddenGatherKinds 后对本 hook 的 marks 再滤一层 ——
+// 两层(候选点/实时实体)共用同一份勾选状态,勾哪里哪层就跟着变。
 export function useGathers(account) {
   const { data, setData, refresh } = useAsyncData(
     useCallback(() => getGathers(), []),
@@ -94,7 +98,7 @@ export function useGathers(account) {
 
   const toggle = () => setOn((v) => !v)
 
-  // marks 直接透传:没有筛选,开关是唯一的决定项。
+  // marks 直接透传:品种过滤由 useMapEngine 套 useMemo 做(见文件头注释)。
   // 位置推送不碰它,引用在 gathers 不变时保持稳定(GatherLayer 级别的 memo 才吃得满)。
   const marks = useMemo(() => (on ? gathers : []), [gathers, on])
   // picked 是本场景采到过的刷新点 id(→ POI.R):交给 POI 图层把对应候选点淡化,

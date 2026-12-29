@@ -14,6 +14,7 @@ import PetTable from './PetTable'
 import PetGallery from './PetGallery'
 import ContextMenu from './ContextMenu'
 import Dropdown from '../../components/Dropdown'
+import SortPicker from '../../components/SortPicker'
 
 // 空数据的兜底常量:引用稳定,免得每次渲染造新对象打穿下游 memo。
 const NO_PETS = { total: 0, pets: [] }
@@ -28,7 +29,6 @@ export default function PetList() {
   const account = useContext(AccountContext)
   const navigate = useNavigate() // 长按「孵蛋配种」跳到培育页(见 breedFrom)
   const [filter, setFilter] = useStoredJSON(sessionStorage, FILTER_KEY, DEFAULT_FILTER, sanitizeFilter)
-
   // 盒子筛选是账号绑定的(盒子 id 归属特定账号),切账号必须清掉——否则拿 A 的盒 id 去查 B 的宠物。
   // 原先靠 <main key={account}> 重挂载时从 sessionStorage 重读(box 已被 App 的 dropBoxFilter 删掉);
   // 改为依赖驱动重取后不再重挂载,内存里的 filter 会残留旧 box,故在此显式清理。
@@ -88,7 +88,8 @@ export default function PetList() {
 
   // 示意图容器:大世界队伍(6 排 × 3 队,竖向)排在所有盒子前,其后各盒子(5 排 × 6 格)。
   // 拼装下沉到 components/boxLayout.js —— 培育页的定位弹窗要用同一张图,口径只能有一份。
-  const containers = useMemo(() => buildContainers(teams, boxes), [teams, boxes])
+  // 示意图只有盒子(不再包含「大世界队伍」,用户 2026-12-25:两边大世界队伍去除)。
+  const containers = useMemo(() => buildContainers(teams, boxes, { withTeam: false }), [teams, boxes])
   const boxIdxById = useCallback((id) => boxIndexOf(containers, id), [containers])
   // 宠物盒筛选变化时,示意图跟随展示该盒
   useEffect(() => {
@@ -153,7 +154,10 @@ export default function PetList() {
       return { ...f, eggGroups: [...s], eggGroupsExact: [], page: 1 }
     })
   const sortBy = (key) =>
-    setFilter((f) => ({ ...f, sort: key, order: f.sort === key && f.order === 'asc' ? 'desc' : 'asc', page: 1 }))
+    setFilter((f) => ({
+      ...f, sort: key, order: f.sort === key && f.order === 'asc' ? 'desc' : 'asc', page: 1,
+      sorts: [], // 点表头 = 用单字段排序,清掉多选排序(否则 sorts 优先,表头点了没反应)
+    }))
   // 打开详情弹窗(不离开列表,保留当前操作状态)。
   const openDetail = (gid) => { setSelected(gid); setDetailGid(gid); setMenu(null) }
   // 孵蛋配种:带着这只宠物的 gid 去培育页,由那边开「新建培育线」并按它的蛋组预置候选
@@ -205,11 +209,11 @@ export default function PetList() {
     }
   }, [menu])
 
-  // 选中宠物:高亮 + 示意图跟随展示其盒子/队伍
+  // 选中宠物:高亮 + 示意图跟随展示其盒子
   const selectPet = (p) => {
     setSelected(p.gid)
-    if (p.team) setActiveIdx(0)
-    else if (p.box) { const i = boxIdxById(p.box.boxId); if (i >= 0) setActiveIdx(i) }
+    // 已去掉「大世界队伍」容器(用户 2026-12-25) —— team 宠物不再切容器(切到 0 会指向第一个盒子,错)。
+    if (p.box) { const i = boxIdxById(p.box.boxId); if (i >= 0) setActiveIdx(i) }
   }
   // 点击示意图格子:选中该宠物,并跳到列表里它所在页(超过一页时切页)。
   // 优先在「当前筛选」下定位:命中则仅切页、保留用户已设的筛选条件;
@@ -266,14 +270,14 @@ export default function PetList() {
         <div className="toolbar list-toolbar">
           <button className="btn filter-toggle" onClick={() => setCollapsed((c) => !c)}>筛选</button>
           <input className="input" placeholder="搜索昵称 / 种类" value={filter.search || ''} onChange={(e) => set({ search: e.target.value })} />
-          <Dropdown
-            className="sort-select"
-            value={filter.sort}
-            options={SORTS.map((s) => ({ value: s.key, label: s.label }))}
-            onChange={(v) => set({ sort: v })}
-            placeholder="排序"
-          />
-          <button className="btn" onClick={() => set({ order: filter.order === 'asc' ? 'desc' : 'asc' })}>{filter.order === 'asc' ? '升序' : '降序'}</button>
+          {/* 多选排序:可勾多个排序字段(优先级按加入顺序),每项可切升降序。
+              给了 sorts 时后端优先用它(见 store.buildOrder),否则回落到单一 sort/order。 */}
+          <SortPicker className="sort-select"
+            value={filter.sorts || []}
+            onChange={(v) => setFilter((f) => ({ ...f, sorts: v, page: 1 }))} />
+          {(!filter.sorts || filter.sorts.length === 0) && (
+            <button className="btn" onClick={() => set({ order: filter.order === 'asc' ? 'desc' : 'asc' })}>{filter.order === 'asc' ? '升序' : '降序'}</button>
+          )}
           <button className={'btn' + (sync ? ' primary' : '')} title="开启后,游戏内捕捉/移动宠物会自动跳转并选中该宠物;关闭可避免打断当前筛选" onClick={() => setSync((v) => !v)}>同步</button>
           <div className="spacer" />
           {/* 视图开关与「共 N 只」打包成一个不换行整体:窄屏下 flex-wrap 会让它们

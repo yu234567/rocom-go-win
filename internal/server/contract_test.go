@@ -190,6 +190,10 @@ func TestContractPets(t *testing.T) {
 	checkGolden(t, "filter-options", get(t, s, "/api/filter-options?account="+contractAcc), nil)
 	checkGolden(t, "boxes", get(t, s, "/api/boxes?account="+contractAcc), nil)
 	checkGolden(t, "teams", get(t, s, "/api/teams?account="+contractAcc), nil)
+	// pet-book 是「+ 添加自定义规则卡片」的图鉴选择器数据源。锁定全部形态的
+	// 字段结构(base/name/book/stage/evo/form/head/portraitSmall/collected/...),
+	// 前端靠 stage 判定一阶、靠 portraitSmall 取普通立绘(见 CustomShowcase.jsx)。
+	checkGolden(t, "pet-book", get(t, s, "/api/pet-book?account="+contractAcc), nil)
 }
 
 func TestContractEvents(t *testing.T) {

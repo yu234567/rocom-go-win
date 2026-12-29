@@ -69,6 +69,70 @@ func (s *Server) handleWildPets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, v)
 }
 
+// SetClearWildsHook 注册「清空野生宠标记」的回调(由管线在 New 之后注册)。
+// 标记的权威在管线内存(connState.wilds)+ wild_rare 表,server 这边只是快照,
+// 故清空必须回调管线,不能只删 s.snap 里的缓存(否则下一个 AOI 通知又推回来)。
+func (s *Server) SetClearWildsHook(fn func(account string)) {
+	s.clearWilds = fn
+}
+
+// handleClearWildPets 清空当前账号的野生宠标记(用户点「清理稀有精灵图标」)。
+// 只清标记与持久记录,不动任何游戏数据;随后广播一条空列表让页面立刻清屏。
+func (s *Server) handleClearWildPets(w http.ResponseWriter, r *http.Request) {
+	acc := s.acct(r)
+	if acc == "" {
+		http.Error(w, "no account", http.StatusBadRequest)
+		return
+	}
+	if s.clearWilds != nil {
+		s.clearWilds(acc)
+	}
+	// 快照也清掉:GET /api/wildpets 是页面加载时的回显来源,不清会「刷新又回来」。
+	s.snap.clearWild(acc)
+	s.hub.Broadcast("wildpets", acc, WildPayload{
+		Account: acc, Pets: []WildMark{}, AllPets: []WildAllMark{},
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetLastDragons 缓存某账号最近一次龙龙骰奇遇透视(由管线在广播 dragons 时调用),
+// 供网页/GUI 经 GET /api/dragons 即时回显。
+func (s *Server) SetLastDragons(account string, payload *DragonPayload) {
+	if account == "" {
+		return
+	}
+	s.snap.setDragon(account, payload)
+}
+
+// GetLastDragons 返回某账号缓存的奇遇透视;无记录返回 nil(与 GetLastWildPets 同理)。
+func (s *Server) GetLastDragons(account string) *DragonPayload {
+	return s.snap.getDragon(account)
+}
+
+// AnyInBattle 报告**任一账号**当前是否正在对战中。
+//
+// 供 exe 的奇遇信息小窗用:用户要求「进入战斗才显示这个窗口」——它没有账号
+// 上下文,只关心「现在是不是在打」。
+func (s *Server) AnyInBattle() bool {
+	return s.snap.anyInBattle()
+}
+
+// DragonSnapshot 返回当前**任一账号**最近一次的奇遇透视(供 exe 的独立小窗用:
+// 它不知道当前账号是谁,只关心「现在场上有没有龙棋士」)。
+// 多个账号时取 Active 的那份;都不 Active 时返回最近一份(可能 Active=false)。
+func (s *Server) DragonSnapshot() *DragonPayload {
+	return s.snap.dragonSnapshot()
+}
+
+// handleDragons 返回当前账号最近一次的龙龙骰奇遇透视。
+//
+// active=true 表示当前场景里发现了龙棋士;pets 是护盾内可解析的全部字段
+// (品种/等级/身高/体重/嗓音/变异/炫彩)。**不含性格** —— npc_base.nature 对全场
+// 野生宠恒为占位常量 30(踏实),见 internal/pipeline/dragons.go 的说明。
+func (s *Server) handleDragons(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.snap.getDragon(s.acct(r)))
+}
+
 // SetLastHome 缓存某账号最近一次家园小窝图层(由消费管线在广播 home 时调用),
 // 供实时地图页加载时经 GET /api/home 即时回显。玩家不在家园时缓存的是空列表。
 func (s *Server) SetLastHome(account string, payload *HomePayload) {
@@ -225,7 +289,12 @@ func (s *Server) GetLastGathers(account string) *GatherPayload {
 func (s *Server) handleGathers(w http.ResponseWriter, r *http.Request) {
 	acc := s.acct(r)
 	payload := s.snap.getGather(acc)
-	at := s.store.GatheredAt(acc)
+	// ⚠️ 从 **gather_picked** 表读(pipeline 的 SetGatherPicked 就写这里);
+	// 旧版用 s.store.GatheredAt(acc) 读 star_state 的 StarGathered 行 —— 迁移后那里
+	// 只剩 5 条旧数据,导致 1724 个已采点没有时间戳:前端把「无时间戳」视为
+	// 永远已采,采集物刷新后 web 仍显示灰(用户反馈「刷新了但 web 没对上」)。
+	// handleGathers 不知道当前 worldOwner,自有世界固定是 "-"(worldKey(""))。
+	at := s.store.GatherPickedAt(acc, "")
 	if payload == nil && len(at) == 0 {
 		// 既没收到过实时实体、库里也没有任何采集记录:保持契约返回 null
 		// (前端据 null 与 []gathers 区分「还没有数据」与「附近确实没有」)。

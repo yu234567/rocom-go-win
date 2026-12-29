@@ -233,7 +233,7 @@ func (e *Engine) RunLive(iface string, skipSelf bool) error {
 
 	src := gopacket.NewPacketSource(tp, layers.LayerTypeEthernet)
 	src.NoCopy = true
-	e.process(src)
+	e.process(src, layers.LinkTypeEthernet)
 	return nil
 }
 

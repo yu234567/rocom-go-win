@@ -19,6 +19,9 @@ type petSweep struct {
 	valid    bool            // 自 page 1 起连续累积至今(否则不对账)
 	start    time.Time       // 本轮起始(page 1 到达):对账时据此放过其后刚入库的新宠;并计全量请求耗时
 	proc     time.Duration   // 累计实际解析+入库(+末页对账)耗时,排除等待客户端下一页的空档,用于暴露处理瓶颈
+	// lastPage:最近一次收到本轮的页的时刻。用于判断「分页是否中断」——
+	// 超过 petSweepStale 没新页就按已收到的 gid 兜底对账(见 flushStalePetSweeps)。
+	lastPage time.Time
 }
 
 // handlePet 分发宠物相关消息(盒子/队伍/奖牌快照、宠物增减、分页列表)。
@@ -42,13 +45,14 @@ func (p *Pipeline) handlePet(m capture.Message, acc string) {
 			p.srv.Hub().Broadcast("pet", acc, pp)
 		}
 
-	// 获得新宠物:孵蛋、战斗外捕捉、普通战斗内捕捉(经奖励通知)、花种战斗内捕捉与传说精灵
-	// 战后捕捉(均经战斗结束通知 0x132c 内嵌 goods_reward 下发,catch_way 分别为 4/5)都把新宠物
-	// 嵌在子消息里。同一宠物可能经多个 opcode 下发(普通捕捉的 BATTLE_FINISH 与 GOODS_REWARD
-	// 重复),用 isNew 去重;获得方式由 catch_way 区分。
+	// 获得新宠物:孵蛋、战斗外捕捉、普通战斗内捕捉(经奖励通知)、邮箱领取附件、
+	// 花种战斗内捕捉与传说精灵战后捕捉(均经战斗结束通知 0x132c 内嵌 goods_reward 下发)
+	// 都把新宠物嵌在子消息里。同一宠物可能经多个 opcode 下发(普通捕捉的 BATTLE_FINISH
+	// 与 GOODS_REWARD 重复),用 isNew 去重;获得方式由 catch_way 区分。
 	case m.Direction == gcp.S2C &&
 		(m.Opcode == pet.OpCrackEggRsp || m.Opcode == pet.OpPetCatchRsp ||
-			m.Opcode == pet.OpGoodsRewardNotify || m.Opcode == pet.OpPlayerSyncNotify ||
+			m.Opcode == pet.OpGoodsRewardNotify || m.Opcode == pet.OpMailGetAttachmentRsp ||
+			m.Opcode == pet.OpPlayerSyncNotify ||
 			m.Opcode == pet.OpBattleFinishNotify):
 		p.applyNewPet(m, sc, acc)
 
@@ -141,6 +145,10 @@ func (p *Pipeline) applyLayouts(m capture.Message, sc *store.Scoped, acc string)
 		// 展示每个品种抓到过哪些炫彩变体(普通/隐藏)。
 		if glasses := pet.ParseHandbookGlasses(m.AppBody); len(glasses) > 0 {
 			updated = sc.ReplaceHandbookGlasses(glasses) == nil || updated
+		}
+		// 图鉴捕捉次数(同一份登录数据里的 catch_info):精灵图鉴页「收集就点亮」以它为准。
+		if catches := pet.ParseHandbookCatches(m.AppBody); len(catches) > 0 {
+			updated = sc.ReplaceHandbookCatches(catches) == nil || updated
 		}
 	}
 	if updated {
@@ -247,16 +255,21 @@ func (p *Pipeline) applyPetPage(m capture.Message, sc *store.Scoped, acc string)
 		}
 	}
 	sw.nextPage = page + 1
+	sw.lastPage = pageT0
 	sw.proc += time.Since(pageT0) // 累计本页实际处理耗时(不含等待客户端下一页的空档)
 	// 末页:先据完整快照清除库中已不存在(玩家在别处放生/赠送)的宠物(否则残留为"位置待同步"),
 	// 再汇总本轮:请求耗时=首页到末页的墙钟跨度(含客户端分页节奏),解析耗时=纯处理累计。
 	// 二者背离即暴露问题:处理耗时接近/超过请求跨度,说明处理速度赶不上抓包到达而积压。
+	// ⚠️ 对账**不能只在末页做**:一旦分页中断(客户端断线/只拉到第 N 页),
+	// 旧数据就永远残留 —— 用户看到「数量对不上、重连也不更新」(实测 793→713
+	// 那次就是没走完 16 页,对账没执行)。改成:
+	//   ① 末页到达 → 立刻对账(正常路径)
+	//   ② 分页窗口过期(连续 >petSweepStale 没新页)→ 也按已收到的 gid 对账
+	//      (宁可少删:只删「本轮开始前就存在」且「本轮确实见过」之外的)
+	// ②的时机由 sweepOnce(每 30s)兜底触发,见 flushStalePetSweeps。
 	if sw.valid && res.TotalPage > 0 && page >= res.TotalPage {
 		pruneT0 := time.Now()
-		if stale, err := sc.PruneMissingPets(sw.gids, sw.start.Unix()); err == nil && len(stale) > 0 {
-			log.Printf("用户 %s 对账清除 %d 只已不在仓库的宠物", acc, len(stale))
-			p.srv.Hub().Broadcast("pet", acc, map[string]any{"locUpdate": true})
-		}
+		p.pruneSweep(acc, sc, sw)
 		sw.proc += time.Since(pruneT0)
 		// 全量对账刚做完:此刻宠物库是权威现状,正是补扫认领的唯一可靠时点 ——
 		// 早了那只宠可能还没入库,会被误判成「已不在库」(见 claimPendingChildren 的注释)。
@@ -264,6 +277,46 @@ func (p *Pipeline) applyPetPage(m capture.Message, sc *store.Scoped, acc string)
 		log.Printf("用户 %s 宠物同步完成: %d 只 %d 页, 请求耗时 %v, 解析耗时 %v",
 			acc, len(sw.gids), res.TotalPage, time.Since(sw.start), sw.proc)
 		as.sweep = nil // 本轮结束,防止后续单独请求某页复用旧累积
+	}
+}
+
+// pruneSweep 用本轮收到的 gid 集合清理库里已不存在的宠物。
+// 只在「本轮确实收到过至少一页」且「sw.valid」时调用(见 applyPetPage / flushStalePetSweeps)。
+func (p *Pipeline) pruneSweep(acc string, sc *store.Scoped, sw *petSweep) {
+	if sw == nil || len(sw.gids) == 0 {
+		return
+	}
+	if stale, err := sc.PruneMissingPets(sw.gids, sw.start.Unix()); err == nil && len(stale) > 0 {
+		log.Printf("用户 %s 对账清除 %d 只已不在仓库的宠物", acc, len(stale))
+		p.srv.Hub().Broadcast("pet", acc, map[string]any{"locUpdate": true})
+	}
+}
+
+// petSweepStale:一轮分页多久没新页就当作「中断了」。
+//
+// 正常一轮 16 页约 2~3 秒(实测 2.45s)。给足余量不误伤慢网络,又要能及时
+// 收尾(用户等不了几分钟)。取 30 秒。
+const petSweepStale = 30 * time.Second
+
+// flushStalePetSweeps 兜底:把「分页中断、迟迟不到末页」的 sweep 收尾并做对账。
+//
+// 为什么需要:分页只在末页触发对账(见 applyPetPage)。若客户端断线/只拉到
+// 第 N 页,旧数据会一直残留 —— 用户看到「重连后数量还是不对」。
+// 由 sweepOnce 每 30s 调用一次。
+func (p *Pipeline) flushStalePetSweeps(now time.Time) {
+	for acc, as := range p.accts {
+		sw := as.sweep
+		if sw == nil || !sw.valid || len(sw.gids) == 0 {
+			continue
+		}
+		if now.Sub(sw.lastPage) < petSweepStale {
+			continue
+		}
+		sc := p.st.For(acc)
+		p.pruneSweep(acc, sc, sw)
+		log.Printf("用户 %s 分页中断,已按收到的 %d 只兜底对账(本轮 %d 页未完成)",
+			acc, len(sw.gids), sw.nextPage-1)
+		as.sweep = nil
 	}
 }
 

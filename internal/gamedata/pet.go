@@ -46,6 +46,10 @@ type PetBaseInfo struct {
 	WeightLow  uint32
 	WeightHigh uint32
 	EggGroups  []uint32 // 蛋组(繁殖组)编号,1~2 个,对应 EggGroup.ID
+	// UnitType 系别(skill_dam_type 枚举值列表,1~2 个;来自 PETBASE_CONF.unit_type)。
+	// 系别是形态固有信息:同一个 petbase 的所有个体系别一致(实测 357/357 与个体
+	// skill_dam_type 推出的完全一致)。用于给「未获得、无个体记录」的图鉴形态补系别。
+	UnitType []uint32
 }
 
 // EggGroup 是蛋组(繁殖组)信息:社区流行名 + 官方描述(源自 PET_LIKE_ELEMENT_CONF)。
@@ -125,6 +129,19 @@ func (db *DB) PetBaseOf(confID uint32) (uint32, PetBaseInfo, bool) {
 	return uint32(id), info, ok
 }
 
+// AllPetBaseIDs 返回名称表里全部形态 id(升序),供精灵图鉴遍历。
+//
+// 注意:这里给的是**全部形态**(含同一个进化链的各阶),精灵图鉴页按图鉴号
+// 展示时应自行按链/阶段归并,本函数只负责「有哪些」。
+func (db *DB) AllPetBaseIDs() []uint32 {
+	out := make([]uint32, 0, len(db.petbase))
+	for id := range db.petbase {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
 // PetBase 返回 petbase 形态元数据(base_conf_id);ok=false 表示未知。
 func (db *DB) PetBase(petbaseID uint32) (PetBaseInfo, bool) {
 	v, ok := db.petbase[petbaseID]
@@ -201,6 +218,21 @@ func (db *DB) HasHeadImage(petbaseID uint32) bool {
 // 女王蜂/钻石蜗…)。它们的 AOI 下发距离远得多(实测 128-176m,普通野生宠 80m,见 docs/data.md 3.7),
 // 故涂地不能拿它们当「这条线扫过了」的凭据(见 docs/data.md 3.8);地图标记不受影响。
 func (db *DB) IsNpcBoss(npcCfgID uint32) bool { return db.npcBosses[npcCfgID] }
+
+// IsBossPetBase 报告该 petbase 形态是否由**野外首领 NPC** 使用(首领形态)。
+//
+// 做法是反查:遍历 npcBosses 里的 NPC_CONF id,经 npcPets(npc→petbase)映射看有没有指到
+// 这个 petbase。实测 116 个首领 NPC 里 88 个能查到 petbase(其余是无形态的杂项),共 71 个
+// 形态;其中 27 个带图鉴号、会进图鉴网格(裘卡/烈火战神/霜翼领主/女王蜂…)。
+//
+// 用途:「+ 添加自定义规则卡片」的图鉴选择器要**排除首领形态**(用户 2026-12-21:
+// 「一些没出过的精灵」—— 指图鉴里非普通形态的,如首领)。
+func (db *DB) IsBossPetBase(petbaseID uint32) bool {
+	if _, ok := db.bossPetBases[petbaseID]; ok {
+		return true
+	}
+	return false
+}
 
 // 炫彩类型(GlassInfo.glass_type,dataconfig.GlassType)。
 const (

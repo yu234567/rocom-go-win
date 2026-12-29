@@ -56,6 +56,11 @@ type Pipeline struct {
 	// 真连 rocodex.org 的 goroutine(慢、依赖外网、还会刷日志)。
 	prefetchHome func(uid string)
 
+	// clearWildsReq:外部(HTTP「一键清理稀有精灵图标」)请求清空某账号野生宠标记。
+	// 必须走 channel 投递给 Run 循环,不能直接从 HTTP goroutine 改 conns/wilds —
+	// 那些 map 由 Run 单线程独占,并发读写会 data race。
+	clearWildsReq chan string
+
 }
 
 // connState 是单条 GCP 连接的实时地图状态。场景 res 与区域只在切场景/跨触发体时下发、
@@ -72,6 +77,7 @@ type connState struct {
 	layer   *layerState    // 分层地图去抖状态(见 layerDebounce)
 	stars   *starTracker   // 眠枭之星观测态(换场景/传送即重置)
 	wilds   *wildTracker   // 野生宠物图层观测态(换场景/传送即重建;见 wildpets.go)
+	dragon  *dragonTracker // 龙龙骰奇遇透视观测态(同上,见 dragons.go)
 	gathers *gatherTracker // 实时采集物观测态(同上,见 gathers.go)
 	// gatherResetAt:最近一次采集物整份作废(传送/换场景)的时刻。
 	// 用途:推送载荷里给前端 resetAt,让它在重置后的窗口里提示「走几步加载」——
@@ -170,7 +176,11 @@ func New(st *store.Store, db *gamedata.DB, srv *server.Server) *Pipeline {
 		accts:        map[string]*acctState{},
 		done:         make(chan struct{}),
 		prefetchHome: srv.PrefetchHomeQuery,
+		clearWildsReq: make(chan string, 8),
 	}
+	// 注册「一键清理野生宠标记」的回调(见 server.SetClearWildsHook 与
+	// pipeline.ClearWilds)。标记的权威在管线内存与 wild_rare 表,故由管线来清。
+	srv.SetClearWildsHook(p.ClearWilds)
 	if saved, err := st.LoadSessionAccounts(); err == nil {
 		p.connAccount = saved
 	}
@@ -253,6 +263,10 @@ func (p *Pipeline) Run(eng *capture.Engine) {
 			p.handle(m)
 		case cid := <-eng.CloseCh:
 			p.onConnClose(cid)
+		case acc := <-p.clearWildsReq:
+			// 外部请求清空野生宠标记(见 ClearWilds)。在 Run 循环里处理,
+			// 避免与 conns/wilds 的并发读写(data race)。
+			p.clearWildsLocked(acc)
 		case <-sweep.C:
 			p.sweepOnce(time.Now())
 		}
@@ -287,6 +301,18 @@ func (p *Pipeline) drainCloses(ch <-chan string) {
 func (p *Pipeline) onConnClose(connID string) {
 	if cs := p.conns[connID]; cs != nil {
 		cs.sessionOpen = false
+	}
+	// **断开即忘账号**:把该连接的账号映射清掉。
+	//
+	// 为什么要清:connAccount 是按**连接**记的,而映射会经 LoadSessionAccounts
+	// 落盘恢复。旧连接关闭后若还留着「这条连接 = 旧账号」,该连接上残留的包
+	// (缓存密钥重放的旧帧、延迟到达的最后几条)会被算进旧账号 —— 换号时最明显:
+	// 新账号的宠物页数据串到旧账号里,表现为旧账号宠物数翻倍(用户反馈)。
+	// 清掉之后,这条连接再来的任何消息都走 acc="" 的分支(丢弃未归属消息),
+	// 要归属必须先重新收到一次登录回包。
+	if acc, ok := p.connAccount[connID]; ok && acc != "" {
+		delete(p.connAccount, connID)
+		_ = p.st.DeleteSessionAccount(connID)
 	}
 	p.settleSessions(time.Now())
 }
@@ -328,6 +354,8 @@ func (p *Pipeline) settleSessions(now time.Time) {
 // sweepOnce 兜底扫描:重算游玩会话(连接长时间无消息 → 记下线),并清理过期的花种挑战计数。
 func (p *Pipeline) sweepOnce(now time.Time) {
 	p.settleSessions(now)
+	// 分页宠物同步中断的兜底对账(见 flushStalePetSweeps)。
+	p.flushStalePetSweeps(now)
 	nowTS := now.Unix()
 	// 花种挑战计数兜底清理:活动结束后花种从分组消失,0x0375 不再触发实时删除,
 	// 这里按记录的 end_ts 统一清掉过期品种的计数(见 boss.go onBossNpcInfo)。

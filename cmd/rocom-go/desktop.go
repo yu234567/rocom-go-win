@@ -10,6 +10,7 @@ package main
 // (不带路径与账号,交给前端自己记住上次选择),省去用户手敲地址。
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"os"
@@ -24,6 +25,9 @@ import (
 const (
 	logKeepFiles = 7 // 保留最近 7 天的日志
 	logDirName   = "logs"
+	// logMaxFileBytes 是单个日志文件的软上限(10MB):超过就按行裁掉最旧的 1/4,
+	// 避免长时间挂机日志文件无限膨胀(用户要求「exe 自己去除前面的日志」)。
+	logMaxFileBytes = 10 << 20
 )
 
 // multiWriter 让日志同时进 stdout(黑窗口可见)与文件。
@@ -91,6 +95,7 @@ func setupLogging() func() {
 	// 非 Windows 的 guiLogHook 是恒等函数,不接窗口。
 	log.SetOutput(guiLogHook(log.Writer()))
 	pruneLogs(dir)
+	trimLogFile(name)
 	// 每秒刷盘一次:os.File 本身无缓冲,但多路写入 + 控制台重定向时,
 	// 崩溃/强杀(kill -9、任务管理器结束进程)可能让最后几行丢失。
 	// 定期 Sync 能把窗口压到 1 秒内,用户「刚看到的日志」基本不会丢。
@@ -98,10 +103,17 @@ func setupLogging() func() {
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
+		n := 0
 		for {
 			select {
 			case <-t.C:
 				_ = f.Sync()
+				// 每 30 秒检查一次单文件大小,超上限就裁掉最旧的 1/4。
+				n++
+				if n >= 30 {
+					n = 0
+					trimLogFile(name)
+				}
 			case <-stop:
 				return
 			}
@@ -133,6 +145,41 @@ func pruneLogs(dir string) {
 	for _, n := range names[:len(names)-logKeepFiles] {
 		_ = os.Remove(filepath.Join(dir, n))
 	}
+}
+
+// trimLogFile 当单个日志文件超过 logMaxFileBytes 时,按行裁掉最旧的 1/4
+// (保留 UTF-8 BOM 与完整行),防止挂机多天后日志文件无限膨胀。
+// f 是以 O_APPEND 打开的,覆写后下次写入自动落到新末尾,不会串位。
+func trimLogFile(name string) {
+	trimLogFileLimit(name, logMaxFileBytes)
+}
+
+func trimLogFileLimit(name string, maxBytes int64) {
+	st, err := os.Stat(name)
+	if err != nil || st.Size() <= maxBytes {
+		return
+	}
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return
+	}
+	bom := []byte(nil)
+	if bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}) {
+		bom, b = b[:3], b[3:]
+	}
+	lines := bytes.Split(b, []byte("\n"))
+	drop := len(lines) / 4
+	if drop <= 0 {
+		return
+	}
+	rest := bytes.Join(lines[drop:], []byte("\n"))
+	out := make([]byte, 0, len(bom)+len(rest))
+	out = append(out, bom...)
+	out = append(out, rest...)
+	if err := os.WriteFile(name, out, 0o644); err != nil {
+		return
+	}
+	log.Printf("日志文件已自动清除旧内容: %d → %d 字节", st.Size(), len(out))
 }
 
 // openBrowser 尽力打开系统默认浏览器;失败不影响服务。

@@ -107,7 +107,7 @@ export function frameSig(snap) {
   const coord = nm ? `${nm.x},${nm.y},${nm.z}` : ''
   return [
     snap.sceneImg || '', snap.layerImg || '',
-    snap.w, snap.h, snap.zoom, pos, coord,
+    snap.w, snap.h, snap.zoom, snap.scale, pos, coord,
     // rawPos:服务器推来的原始位置。主图 RAF 静止时会停,snap.player(平滑位置)随之冻结,
     // 不带上它小窗就会一直停在旧画面上(用户实测「只有 Ctrl+R 才更新」)。
     snap.rawPos || '',
@@ -115,7 +115,10 @@ export function frameSig(snap) {
     // 少了这几项小窗会停在旧样子上(用户实测:改「采集物图标大小」后小窗不变,
     // 要关掉画中画重开才生效)。
     snap.gatherIconPx || 0,
+    snap.rareIconPx || 0,
     snap.poiGatherPx || 0,
+    // 已采集不透明度:调它也要重画小窗(与主地图共用同一个设置)。
+    snap.collectedOpacity != null ? snap.collectedOpacity : 0.5,
     snap.gatherScale || 0,
     snap.paintVer || 0,
     ...(snap.sigMarks ? snap.sigMarks.map(refId) : []),

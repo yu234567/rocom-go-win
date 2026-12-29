@@ -1,11 +1,18 @@
 #include <winver.h>
 
+// 应用清单:声明 DPI 感知 + requireAdministrator,Windows 启动时据此自动提权(见 rocom-go.manifest)。
+// RT_MANIFEST 类型号 24;系统只认 id=1 的那份清单。
+// ⚠️ windres 的语法是「资源 id → 类型 → 文件」:ID 在前、类型在后。
+// 之前写成 `24 1 "rocom-go.manifest"` 被当成「资源名 24、类型 1(ICON)」,
+// 导致 exe 里根本没有 RT_MANIFEST 资源 —— DPI 感知与提权清单都没生效(实测 GetProcessDpiAwareness=0)。
+1 24 "rocom-go.manifest"
+
 // 应用图标（资源 ID 1 是 Windows 用的主图标）
 1 ICON "favicon.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 4,5,8,0
- PRODUCTVERSION 4,5,8,0
+ FILEVERSION 4,7,0,0
+ PRODUCTVERSION 4,7,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -18,11 +25,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "rocom-go-win"
             VALUE "FileDescription", "rocom-go - Roco Kingdom World data analyzer"
-            VALUE "FileVersion", "4.5.8.0"
+            VALUE "FileVersion", "4.7.0.0"
             VALUE "InternalName", "rocom-go"
             VALUE "OriginalFilename", "rocom-go.exe"
             VALUE "ProductName", "rocom-go"
-            VALUE "ProductVersion", "4.5.8.0"
+            VALUE "ProductVersion", "4.7.0.0"
         END
     END
     BLOCK "VarFileInfo"

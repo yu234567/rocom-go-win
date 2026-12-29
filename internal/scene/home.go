@@ -281,6 +281,24 @@ func ParseNpcNextActPt(appBody []byte) (x, y, z int32, ok bool) {
 	return 0, 0, 0, false
 }
 
+// NpcNextActFieldNums 返回 0x0137 交互请求体(剥了 c2s 子头)的顶层字段号 —— 诊断用:
+// 看这条请求到底带了哪些字段(比如 npc_pt(5) 是否存在)。
+func NpcNextActFieldNums(appBody []byte) []int32 {
+	body := appBody
+	if i := bytes.Index(body, tsf4gMark); i >= 0 {
+		body = body[:i]
+	}
+	if len(body) <= c2sSubHeaderLen {
+		return nil
+	}
+	body = body[c2sSubHeaderLen:]
+	var out []int32
+	scanFields(body, func(num protowire.Number, typ protowire.Type, _ []byte, _ uint64) {
+		out = append(out, int32(num))
+	})
+	return out
+}
+
 // OpEndThrowReq 是 c2s 的投掷结束请求(ZONE_SCENE_END_THROW_REQ)。
 //
 // 它身上带着 throw_target_npc_infos:玩家投出去的东西**打到了哪些 NPC 实体**。

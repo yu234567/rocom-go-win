@@ -113,7 +113,14 @@ func (w *webServer) Listen(addr string) error {
 		scheme = "https"
 		extra = " (自签证书,浏览器首次访问需手动信任)"
 	}
-	log.Printf("Web 界面: %s://localhost%s%s", scheme, showAddr(it.ln.Addr()), extra)
+	// showAddr 对「监听所有网卡」返回 ":4939"(前面要补 localhost),对显式 host
+	// (如 127.0.0.1:4939)返回完整 host:port —— 不能无条件再拼一次 localhost,
+	// 否则会拼成 "localhost127.0.0.1:4939"(实测踩过)。
+	shown := showAddr(it.ln.Addr())
+	if strings.HasPrefix(shown, ":") {
+		shown = "localhost" + shown
+	}
+	log.Printf("Web 界面: %s://%s%s", scheme, shown, extra)
 	go it.serve(w.tlsCfg != nil)
 	return nil
 }

@@ -248,6 +248,14 @@ for pid, p in _petbase.items():
     eg = p.get("egg_group")
     if eg:  # 蛋组编号列表(1~2 个),对应 egg_group 表的 id
         e["eg"] = eg
+    # ut: 系别(skill_dam_type 枚举值列表,1~2 个)。**系别不是只有个体身上才有**:
+    # PETBASE_CONF.unit_type 就是 skill_dam_type 的 enum 值(实测 357/357 与 PetData.skill_dam_type
+    # 推出的系别完全一致:喵喵 3=草、水蓝蓝 5=水、火花 4=火、矿晶虫 6,8=光地)。
+    # 图鉴/展示卡里「未获得、无个体记录」的形态以前没有系别(用户 2026-12-25 反馈),
+    # 靠这个就能给所有形态补上;Go 侧经 skill_dam_type 表取名、filter_icons.skill_dam_type 取图标。
+    ut = p.get("unit_type")
+    if ut:
+        e["ut"] = ut
     for src, dst in (("height_low", "hl"), ("height_high", "hh"),
                      ("weight_low", "wl"), ("weight_high", "wh")):
         if p.get(src):
@@ -840,6 +848,19 @@ def _size_medals():
             lo, hi = 0, n
         else:
             continue
+        # ⚠️ 嗓音维度判的是**原值**(-100~100),不是百分位。desc 里的百分数
+        # 只是「嗓音值 ≥96 / ≤-96」的百分位说法;若直接拿百分位当窗口会得出
+        # 「粗嗓门 0~2 / 婉转声 98~100」,与 docs/data.md 3.6 的判定表
+        # (-100~-96 / 96~100)冲突,且永远判不中(嗓音原值不会落在 0~2)。
+        # 换算:嗓音值域 200(-100~100),n% 对应 2n 个刻度。
+        #   婉转声 n=2 → [100-2n, 100] = [96, 100]
+        #   粗嗓门 n=2 → [-100, -100+2n] = [-100, -96]
+        if dim == 3:
+            span = n * 2
+            if hi >= 100:  # 之前按「前/最高」算出来的 hi=100
+                lo, hi = 100 - span, 100
+            else:  # 「末/最低」→ hi=n
+                lo, hi = -100, -100 + span
         m = by_task.get(k)
         if not m:
             continue

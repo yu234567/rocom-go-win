@@ -9,6 +9,7 @@ const (
 	OpCrackEggRsp            = 0x030c // ZONE_CRACK_EGG_RSP(780), 孵蛋(新宠物嵌在 goods_reward)
 	OpPetCatchRsp            = 0x1983 // ZONE_SCENE_THROW_CATCH_FINISH_RSP(6531), 战斗外捕捉(赛季球/高级球)
 	OpGoodsRewardNotify      = 0x0243 // ZONE_GOODS_REWARD_NOTIFY, 奖励通知(普通战斗内捕捉等新宠物)
+	OpMailGetAttachmentRsp   = 0x02d5 // ZONE_MAIL_GET_ATTACHMENT_RSP(725), 邮箱领取附件(可能含宠物)
 	OpPlayerSyncNotify       = 0x0160 // ZONE_PLAYER_SYNC_NOTIFY, 玩家数据同步(通用通道;花种捕捉也可能经此冗余下发)
 	OpBattleFinishNotify     = 0x132c // ZONE_BATTLE_FINISH_NOTIFY(4908), 战斗结束通知(传说精灵战后捕捉 catch_way=5 与花种战斗内捕捉 catch_way=4 均经此下发)
 	OpLoginRsp               = 0x0102 // ZONE_LOGIN_RSP(258), 登录数据(含完整背包 PetBackpackInfo)

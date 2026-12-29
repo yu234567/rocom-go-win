@@ -98,6 +98,88 @@ type Engine struct {
 	// 用 atomic 而非 e.mu:per-packet 路径上加锁不值当,这两个计数只需最终一致。
 	skipDropped atomic.Int64
 	emitted     atomic.Int64
+
+	// 运行期 pcap 导出(用户点「导出抓包」时把随后抓到的原始包另存为 .pcap):
+	// 导出的是符合端口过滤的完整链路层帧(未解密),可用 Wireshark / pcapdump 直接回放。
+	dumpMu     sync.Mutex
+	dumpW      *pcapgo.Writer
+	dumpF      *os.File
+	dumpLink   layers.LinkType
+	dumpPath   string
+	dumpCount  atomic.Int64
+	// liveLink 记录当前 process 使用的链路类型(Ethernet / Raw),供 StartPcapDump 写文件头。
+	liveLink atomic.Int32
+}
+
+// StartPcapDump 开始把后续抓到的原始包写入 path(.pcap,标准 libpcap 格式)。
+// 再次调用会先停掉上一次导出;链路类型取当前抓包源的 liveLink(默认 Ethernet)。
+func (e *Engine) StartPcapDump(path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	linkType := layers.LinkType(e.liveLink.Load())
+	if linkType == 0 {
+		linkType = layers.LinkTypeEthernet
+	}
+	w := pcapgo.NewWriter(f)
+	if err := w.WriteFileHeader(65535, linkType); err != nil {
+		f.Close()
+		return err
+	}
+	// pcapgo.Writer 直接写底层 io.Writer(无缓冲),文件头 24 字节已落盘;再 Sync 一次保险。
+	_ = f.Sync()
+	e.dumpMu.Lock()
+	oldF := e.dumpF
+	e.dumpW, e.dumpF, e.dumpLink, e.dumpPath = w, f, linkType, path
+	e.dumpMu.Unlock()
+	e.dumpCount.Store(0)
+	if oldF != nil {
+		oldF.Close()
+	}
+	return nil
+}
+
+// StopPcapDump 停止导出并返回写入的包数与文件路径;未开启时返回 (0, "")。
+// 保留 dumpPath 作为「最近一次导出的文件」,供下载与状态展示。
+func (e *Engine) StopPcapDump() (int64, string) {
+	e.dumpMu.Lock()
+	f, path := e.dumpF, e.dumpPath
+	e.dumpW, e.dumpF = nil, nil
+	e.dumpMu.Unlock()
+	if f != nil {
+		f.Close()
+	}
+	return e.dumpCount.Load(), path
+}
+
+// PcapDumpStatus 返回 (是否正在导出, 已写入包数, 最近一次文件路径)。
+func (e *Engine) PcapDumpStatus() (bool, int64, string) {
+	e.dumpMu.Lock()
+	active, path := e.dumpF != nil, e.dumpPath
+	e.dumpMu.Unlock()
+	return active, e.dumpCount.Load(), path
+}
+
+// writeDump 把一条原始包写入当前导出文件(仅在已开启导出时);失败则静默关闭导出。
+func (e *Engine) writeDump(ci gopacket.CaptureInfo, data []byte, linkType layers.LinkType) {
+	e.dumpMu.Lock()
+	w, f := e.dumpW, e.dumpF
+	if w == nil || f == nil || e.dumpLink != linkType {
+		e.dumpMu.Unlock()
+		return
+	}
+	err := w.WritePacket(ci, data)
+	if err == nil {
+		_ = f.Sync() // 每包落盘:用户随时能看到文件在长、进程被强杀也不丢已写数据
+	}
+	e.dumpMu.Unlock()
+	if err != nil {
+		log.Printf("pcap 导出写入失败(已停止导出): %v", err)
+		e.StopPcapDump()
+		return
+	}
+	e.dumpCount.Add(1)
 }
 
 // NewEngine 创建引擎，port 为游戏服务器端口(8195)。
@@ -176,7 +258,7 @@ func (e *Engine) RunOffline(pcapPath string) error {
 		return err
 	}
 	src := gopacket.NewPacketSource(r, r.LinkType())
-	e.process(src)
+	e.process(src, r.LinkType())
 	close(e.Out)
 	return nil
 }
@@ -189,8 +271,9 @@ const (
 	closeIdle  = 2 * time.Minute        // 连接空闲超过此时长才关闭,不误关活跃连接
 )
 
-// process 是抓包/离线共用的处理循环。
-func (e *Engine) process(src *gopacket.PacketSource) {
+// process 是抓包/离线共用的处理循环。linkType 是当前数据源的链路类型(供 pcap 导出写文件头)。
+func (e *Engine) process(src *gopacket.PacketSource, linkType layers.LinkType) {
+	e.liveLink.Store(int32(linkType))
 	factory := &streamFactory{e: e}
 	pool := reassembly.NewStreamPool(factory)
 	asm := reassembly.NewAssembler(pool)
@@ -205,6 +288,19 @@ func (e *Engine) process(src *gopacket.PacketSource) {
 		tcp, _ := tcpLayer.(*layers.TCP)
 		if int(tcp.SrcPort) != e.Port && int(tcp.DstPort) != e.Port {
 			continue
+		}
+		// 运行期 pcap 导出:凡命中游戏端口的原始包都写入(含 SNAT 副本,方便完整分析),
+		// 与解密/解析链路解耦。
+		if active, _, _ := e.PcapDumpStatus(); active {
+			// NoCopy 模式下 pkt.Data() 的 len 可能与 CaptureLength 不一致(pcapgo 要求相等),
+			// 故用实际数据长度覆盖 CaptureLength,避免 WritePacket 报错。
+			ci := pkt.Metadata().CaptureInfo
+			data := pkt.Data()
+			ci.CaptureLength = len(data)
+			if ci.Length < ci.CaptureLength {
+				ci.Length = ci.CaptureLength
+			}
+			e.writeDump(ci, data, linkType)
 		}
 		// 「重连游戏」按钮:如果正在请求断开,收到这个最新的服务器包就立刻发 RST
 		// (必须用最新的 Seq,见 reset.go 的注释)。放在 droppedBySelfIP 之前:

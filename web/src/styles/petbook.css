@@ -1,0 +1,123 @@
+/* 精灵图鉴页(pages/handbook/PetBook.jsx)。
+   与炫彩图鉴(.hb-*)是两件事:这里列全部图鉴形态,收集点亮、未收集置灰。
+   类名统一 pb- 前缀,避免与 .hb-* / 主题层互相覆盖。 */
+
+.pb-page { padding: 4px 0 16px; }
+
+.pb-head {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.pb-title {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 0; font-size: 17px; font-weight: 700; color: var(--fg);
+}
+.pb-progress { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; min-width: 160px; }
+.pb-bar {
+  flex: 1 1 auto; height: 8px; border-radius: 4px; background: var(--bg-3);
+  overflow: hidden;
+}
+.pb-bar i {
+  display: block; height: 100%; border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hi));
+  transition: width var(--dur-fast) var(--ease-out);
+}
+.pb-count { flex: none; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.pb-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--fg-dim); cursor: pointer; user-select: none;
+}
+.pb-toggle input { accent-color: var(--accent); }
+
+/* 网格:自适应列宽,窄屏自动减少列数。 */
+.pb-grid {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+
+.pb-cell {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 8px 6px 6px; border-radius: var(--radius-lg);
+  border: 1px solid var(--line-soft); background: var(--bg-2);
+  cursor: pointer; font: inherit; color: inherit;
+  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.pb-cell:hover { border-color: var(--accent); transform: translateY(-1px); }
+.pb-cell:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 1px var(--accent); }
+
+/* 未收集:整体压暗 + 灰度。已收集(.on)恢复原色并让头像更亮。 */
+.pb-cell:not(.on) .pb-cell-img img { filter: grayscale(1) brightness(.55); opacity: .55; }
+.pb-cell:not(.on) .pb-cell-name { color: var(--fg-dim); opacity: .7; }
+
+.pb-cell-img {
+  position: relative; width: 64px; height: 64px;
+  display: flex; align-items: center; justify-content: center;
+}
+.pb-cell-img img { width: 100%; height: 100%; object-fit: contain; }
+.pb-cell-ph {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--bg-3); color: var(--fg-dim); font-size: 20px;
+}
+.pb-cell-badge {
+  position: absolute; right: -2px; bottom: -2px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: #fff; font-size: 10px; line-height: 16px;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+
+/* 已捕捉数量角标:左上角,与右下角的炫彩数分开,避免两个数字挤在一起。 */
+.pb-cell-catch {
+  position: absolute; left: -2px; top: -2px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--c-star, #e0a83a); color: #1a1712; font-size: 10px; line-height: 16px;
+  text-align: center; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+
+/* 当前筛选命中的格子:加一圈描边,让「筛出来的」在整张图鉴里一眼可见。 */
+.pb-cell.hit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+
+.pb-hint { font-size: 11px; }
+
+/* 已收集个体列表(图鉴格点开) */
+.pb-owned { margin-top: 14px; }
+.pb-owned-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 180px; overflow-y: auto; }
+.pb-owned-row {
+  display: flex; align-items: baseline; gap: 8px; font-size: 12px;
+  padding: 4px 8px; border-radius: 8px; background: var(--bg-3);
+}
+.pb-owned-name { color: var(--fg); font-weight: 600; flex: none; }
+.pb-owned-meta { color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.pb-cell-name {
+  font-size: 12px; color: var(--fg); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pb-cell-book { font-size: 10px; color: var(--fg-dim); }
+
+/* 详情弹窗 */
+.pb-modal-backdrop {
+  position: fixed; inset: 0; z-index: var(--z-modal, 60);
+  background: rgba(0, 0, 0, .5);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.pb-modal {
+  position: relative; width: min(420px, 100%);
+  background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); padding: 18px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .4);
+}
+.pb-modal-x {
+  position: absolute; top: 8px; right: 10px;
+  width: 28px; height: 28px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--fg-dim); font-size: 20px; line-height: 1;
+  cursor: pointer;
+}
+.pb-modal-x:hover { background: var(--bg-3); color: var(--fg); }
+.pb-modal-head { display: flex; align-items: center; gap: 14px; }
+.pb-modal-img { width: 84px; height: 84px; flex: none; }
+.pb-modal-img img { width: 100%; height: 100%; object-fit: contain; }
+.pb-modal-name { font-size: 17px; font-weight: 700; color: var(--fg); }
+.pb-modal-sub { font-size: 12px; color: var(--fg-dim); margin-top: 2px; }
+.pb-modal-stats { display: flex; gap: 10px; margin-top: 6px; font-size: 12px; color: var(--fg); }
+.pb-modal-glass { margin-top: 16px; }
+.pb-glass-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pb-modal-empty { margin-top: 16px; font-size: 12px; }

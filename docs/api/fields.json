@@ -820,6 +820,51 @@
       "nature": "str"
     }
   },
+  "pet-book": {
+    "desc": "精灵图鉴(全部形态+是否已收集)",
+    "endpoint": "GET /api/pet-book",
+    "sample": "internal/server/testdata/contract/pet-book.json",
+    "shape": {
+      "collected": "int",
+      "pets": [
+        {
+          "base": "int",
+          "book": "int",
+          "boss": "bool",
+          "catches": "int",
+          "collected": "bool",
+          "eggGroups": [
+            {}
+          ],
+          "evo": "int",
+          "form": "str",
+          "glasses": "int",
+          "head": "str",
+          "infertile": "bool",
+          "name": "str",
+          "owned": [
+            {
+              "gid": "int",
+              "level": "int",
+              "name": "str",
+              "voice": "int"
+            }
+          ],
+          "portraitSmall": "str",
+          "shinyHead": "str",
+          "shinyPortraitSmall": "str",
+          "stage": "int",
+          "typeIcons": [
+            {}
+          ],
+          "types": [
+            {}
+          ]
+        }
+      ],
+      "total": "int"
+    }
+  },
   "pet-detail": {
     "desc": "单只宠物详情",
     "endpoint": "GET /api/pets/{gid}",
@@ -1015,6 +1060,13 @@
           "natureId": "int",
           "partnerMark": "str",
           "shiny": "bool",
+          "sizeMedals": [
+            {
+              "icon": "str",
+              "id": "int",
+              "name": "str"
+            }
+          ],
           "spAttack": {
             "nature": "int",
             "talentLv": "int",

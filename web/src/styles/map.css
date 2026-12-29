@@ -378,7 +378,9 @@ html:has(.map-page), body:has(.map-page) { overflow: hidden; height: 100%; }
    留着是为了查缺补漏 —— 图上能看出哪些已采、哪些还没,而不是把它们直接抹掉。
    ⚠️ 不再叠加 scale:缩小会让密集区里的点错位、看着像「少了一个」。 */
 .map-poi.collected {
-  opacity: .5 !important;
+  /* 不透明度由侧栏「已采集不透明度」滑块控制(usePois 的 collectedOpacity,
+     经 --collected-opacity 传下来);没设时退回原来的 50%。 */
+  opacity: var(--collected-opacity, .5) !important;
   filter: grayscale(.2) !important;
 }
 
@@ -550,15 +552,14 @@ html:has(.map-page), body:has(.map-page) { overflow: hidden; height: 100%; }
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-/* 已离开 AOI:位置只是最后所见,压暗以示不可信。 */
-.map-wild.stale { opacity: .6; filter: grayscale(.35); }
-/* 所有「最后所见」(已离开视野)的野生宠都加一圈红圈 —— 灰点太小、跑远了回头找不到,
-   半透明 + 缩小的灰点在地图上太不显眼,跑远了回头根本找不到(用户实测)。
-   红圈用 box-shadow 而非 border:不改变布局尺寸,不会让密集区错位。 */
+/* 已离开 AOI:位置只是最后所见,压暗以示不可信。
+   注意:不要用 filter: grayscale() —— 它会把内联 style 里按类别着色的圈一起洗灰/失去辨识度;
+   只降 opacity,圈色(含最外层红圈,由 wildRing 追加到 boxShadow)保持原样。 */
+.map-wild.stale { opacity: .6; }
+/* 已离开视野的稀有宠:保留亮度让最外层红圈醒目,红圈由 wildRing 作为最外一环加在
+   boxShadow 末尾,不覆盖内部的类别圈(用户 2026-12-22:只要外面那个圈是红的)。 */
 .map-wild.stale-rare {
   opacity: .85;
-  filter: grayscale(.2);
-  box-shadow: 0 0 0 2px #ff3b30, 0 0 8px 2px rgba(255, 59, 48, .55);
   border-radius: 50%;
 }
 /* 管理员注入的稀有精灵:轻微闪烁提示其可撤销;区别于真实野生宠。 */

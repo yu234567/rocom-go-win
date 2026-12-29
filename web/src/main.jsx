@@ -15,12 +15,16 @@ const Merchant = lazy(() => import('./pages/merchant/Merchant'))
 const Flowers = lazy(() => import('./pages/flowers/Flowers'))
 const Trial = lazy(() => import('./pages/trial/Trial'))
 const HandbookGlasses = lazy(() => import('./pages/handbook/HandbookGlasses'))
+const PetBook = lazy(() => import('./pages/handbook/PetBook'))
+const CustomShowcase = lazy(() => import('./pages/showcase/CustomShowcase'))
 const HomeQuery = lazy(() => import('./pages/home/HomeQuery'))
 const Leaderboard = lazy(() => import('./pages/leaderboard/Leaderboard'))
 const Admin = lazy(() => import('./pages/admin/Admin'))
 // 订阅引导页:朋友点开短链后落到的那一页。**不进首屏 bundle** —— 它只在有人点链接
 // 时才被需要,而首屏多一个分包会拖慢真正每天都在用的宠物列表。
 const SubImport = lazy(() => import('./pages/SubImport'))
+// web 预设导入页:exe 拖入 JSON 后自动打开的落地页(写 localStorage)。
+const ImportPreset = lazy(() => import('./pages/ImportPreset'))
 // 样式按「基础 → 壳 → 共用面板/部件 → 各页」顺序引入(同名选择器的层叠顺序有意义)。
 import './styles/base.css'
 import './styles/dropdown.css'
@@ -41,6 +45,8 @@ import './styles/motion.css'
 import './styles/flowers.css'
 import './styles/trial.css'
 import './styles/handbook.css'
+import './styles/petbook.css'
+import './styles/showcase.css'
 import './styles/home.css'
 import './styles/leaderboard.css'
 import './styles/admin.css'
@@ -84,7 +90,10 @@ createRoot(document.getElementById('root')).render(
             <Route path="map" element={<MapPage />} />
             <Route path="flowers" element={<Flowers />} />
             <Route path="trial" element={<Trial />} />
-            <Route path="handbook" element={<HandbookGlasses />} />
+      <Route path="handbook" element={<HandbookGlasses />} />
+      <Route path="pet-book" element={<PetBook />} />
+      <Route path="showcase" element={<CustomShowcase />} />
+            <Route path="import-preset" element={<ImportPreset />} />
             <Route path="home-query" element={<HomeQuery />} />
             <Route path="leaderboard" element={<Leaderboard />} />
             {/* 调试页:导航不显示,需手动输入 #/debug */}

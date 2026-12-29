@@ -63,3 +63,43 @@ func ParseBattleID(body []byte) uint64 {
 	}
 	return 0
 }
+
+// ParseBattleNpcID 从 s2c ZoneBattleEnterNotify(0x1316)的 npc_id(field 9)取
+// 被挑战的 NPC 的 actor_id(龙棋士战斗时就是它)。
+//
+// 实测:0x1316 的 npc_id 是 varint(一次只有一个),指向场景里那个龙棋士实体;
+// 拿它的 actor_id 去场景实体表里对,即可分出「这场打的是哪个龙棋士」。
+func ParseBattleNpcID(body []byte) uint64 {
+	for len(body) > 0 {
+		num, typ, n := protowire.ConsumeTag(body)
+		if n < 0 {
+			return 0
+		}
+		body = body[n:]
+		if num == 9 && typ == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(body)
+			if n < 0 {
+				return 0
+			}
+			return v
+		}
+		var l int
+		switch typ {
+		case protowire.VarintType:
+			_, l = protowire.ConsumeVarint(body)
+		case protowire.Fixed32Type:
+			_, l = protowire.ConsumeFixed32(body)
+		case protowire.Fixed64Type:
+			_, l = protowire.ConsumeFixed64(body)
+		case protowire.BytesType:
+			_, l = protowire.ConsumeBytes(body)
+		default:
+			return 0
+		}
+		if l < 0 {
+			return 0
+		}
+		body = body[l:]
+	}
+	return 0
+}

@@ -137,12 +137,13 @@ func TestConfigGetPrefersMemory(t *testing.T) {
 	}
 }
 
-func TestConfigRequiresAdmin(t *testing.T) {
+// TestConfigNoAuthRequired 无密码后:管理接口不再需要令牌,未登录也放行。
+func TestConfigNoAuthRequired(t *testing.T) {
 	s := newTestServer(t)
 	rr := httptest.NewRecorder()
 	s.handleAdminConfig(rr, httptest.NewRequest(http.MethodGet, "/api/admin/config", nil))
-	if rr.Code != http.StatusUnauthorized {
-		t.Errorf("未登录应 401,实际 %d", rr.Code)
+	if rr.Code == http.StatusUnauthorized {
+		t.Errorf("无密码后不应 401,实际 %d", rr.Code)
 	}
 }
 

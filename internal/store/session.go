@@ -44,6 +44,17 @@ ON CONFLICT(conn_id) DO UPDATE SET account=excluded.account, updated_at=excluded
 	return err
 }
 
+// DeleteSessionAccount 清掉某连接的账号归属(连接断开时调用)。
+//
+// 为什么必须清:账号映射会被 LoadSessionAccounts 在重启后恢复,而**断开的连接
+// 不会再收到登录回包**。留着的旧映射会让这条连接上残留的包(延迟帧/缓存密钥
+// 重放的旧数据)被算进旧账号 —— 换号时表现为新账号的宠物串进旧账号(翻倍)。
+// 只清 account 列,不动 key/scene:那些列复用同一条连接记录的其他用途。
+func (s *Store) DeleteSessionAccount(connID string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET account='' WHERE conn_id=?`, connID)
+	return err
+}
+
 // SessionScene 是一个连接缓存的场景态:当前 scene_res、家园房屋等级(非家园为 0)与所在区域。
 type SessionScene struct {
 	Res   int32

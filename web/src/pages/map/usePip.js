@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { renderToCanvas, readPalette } from './pipDraw'
 import { frameSig, markerScale } from './pipGeom'
+import { subscribe } from '../../api'
 
 // —— 画中画(PiP)生命周期 ——
 // 把地图实时画到一张离屏 canvas,经 captureStream → video → requestPictureInPicture
@@ -24,7 +25,8 @@ const PIP_ZOOM_KEY = 'map.pipZoom.v1'
 // 放大几下就到顶」。上限放到 20 倍足够看清一条街,默认 2.5 倍让刚打开就能看清周边。
 const PIP_ZOOM_MIN = 1
 const PIP_ZOOM_MAX = 100
-const PIP_ZOOM_DEFAULT = 2.5
+// 默认缩放按用户当前在用的值(2026-12-19 定,原 2.5 太远)。
+const PIP_ZOOM_DEFAULT = 11.94
 // 帧间隔:移动中 100ms(10fps),静止 500ms(2fps)。
 const TICK_MOVING = 100
 const TICK_IDLE = 500
@@ -56,7 +58,7 @@ function detect() {
 //   - zoom 直接取主地图的 view.zoom(stRef),主地图放大/缩小小窗同步;
 //   - 中心只跟玩家走,不跟主地图的 focus —— 小窗不可交互,若跟着主地图的拖动跑,
 //     你在主地图查看别处时小窗就飘走了,而开小窗通常就是为了盯自己周围(抓稀有宠)。
-function buildSnap(engine, palette, icons, zoomMul) {
+function buildSnap(engine, palette, icons, zoomMul, overlayW) {
   const pos = engine.pos
   const paint = engine.paint
   const grid = paint?.gridRef?.current || { w: 0, h: 0 }
@@ -69,6 +71,12 @@ function buildSnap(engine, palette, icons, zoomMul) {
   // 主地图视图状态:{ zoom, follow, vp }。vp 未必测到(首帧),取 0 时 markerScale 回退 1。
   const st = engine.stRef?.current || {}
   const vpShort = Math.min(st.vp?.w || 0, st.vp?.h || 0)
+  // 原生小窗:渲染画布固定 512,输出时再缩到悬浮窗物理像素宽度。要让小窗里的
+  // 标记看起来和网页一样大(而不是跟着主地图视口一起缩小),这里按 512/小窗宽度
+  // 反向补偿;512 之外的小窗布局/尺寸调整都自动适配。
+  const markerScaleForOverlay = overlayW > 0
+    ? Math.max(0.5, Math.min(4, SIZE / overlayW))
+    : markerScale(vpShort, SIZE)
 
   const snap = {
     w: SIZE, h: SIZE,
@@ -77,7 +85,7 @@ function buildSnap(engine, palette, icons, zoomMul) {
     // 主地图还在右边随时能看,小窗跟它一起缩放反而互相干扰(用户要求解耦)。
     zoom: zoomMul || 1,
     // 标记缩放:让小窗与主地图的像素密度对齐(推导见 pipGeom 的 markerScale)。
-    scale: markerScale(vpShort, SIZE),
+    scale: markerScaleForOverlay,
     // 焦点:优先玩家当前位置(PiP 常跟随玩家);没有位置数据时退回地图中心。
     // 用原始位置 raw 兜底:frameStateRef 在 RAF 停止时是旧值,raw 才是最新的。
     focus: player ? { u: player.u, v: player.v } : (raw ? { u: raw.u, v: raw.v } : { u: 0.5, v: 0.5 }),
@@ -92,8 +100,12 @@ function buildSnap(engine, palette, icons, zoomMul) {
     gathers: engine.gathers ? engine.gathers.marks : null,
     // 实时采集物图标尺寸(px):跟随主地图的「图标大小」设置,两边观感一致。
     gatherIconPx: engine.gathers ? engine.gathers.iconPx : 30,
+    // 稀有精灵图标尺寸(px):跟随侧栏「稀有图标大小」(与主地图 --rare-size 同源)。
+    rareIconPx: engine.wilds ? engine.wilds.rarePx : 32,
     // 采集物候选点（gather:）自己的图标尺寸，跟随主地图「采集物 › 图标大小」。
     poiGatherPx: engine.pois ? engine.pois.gatherPx : 26,
+    // 已采集点位的不透明度(0~1):跟随主地图侧栏的同一设置,两边观感一致。
+    collectedOpacity: engine.pois ? (engine.pois.collectedOpacity ?? 50) / 100 : 0.5,
     wilds: engine.wilds ? engine.wilds.marks : null,
     nests: engine.home ? engine.home.marks : null,
     routes: engine.routes ? engine.routes.marks : null,
@@ -111,6 +123,9 @@ function buildSnap(engine, palette, icons, zoomMul) {
 export function usePip(engine, theme) {
   const [cap] = useState(detect)
   const [active, setActive] = useState(false)
+  // 原生鼠标穿透悬浮窗(见 exe 的 overlay_windows.go):复用自己的离屏 canvas,把帧 POST 给 exe。
+  const [overlayActive, setOverlayActive] = useState(false)
+  const [overlayMs, setOverlayMs] = useState(200)
   // pipZoom:小窗**独立**的缩放倍率(1 = 与主地图一致)。原先小窗只能跟随主地图,
   // 想让小窗看得更近/更远就得连主地图一起缩放,很别扭 —— 用户要求给一对 +/-。
   // 存 localStorage,重开页面保持上次的观感。
@@ -139,6 +154,8 @@ export function usePip(engine, theme) {
   engineRef.current = engine
   const paletteRef = useRef(null)
   const iconsRef = useRef({})
+  // 最新帧快照(供小窗绘制用)
+  const snapRef = useRef(null)
 
   const canvasRef = useRef(null)
   const videoRef = useRef(null)
@@ -147,9 +164,23 @@ export function usePip(engine, theme) {
   // manualRef:当前流是不是手动推帧模式(见 start 里对 requestFrame 的探测)。
   const manualRef = useRef(true)
   const timerRef = useRef(0)
+  const overlayTimerRef = useRef(0) // 原生小窗的自调度渲染定时器(空闲会自动停)
   const sigRef = useRef('')
   const idleRef = useRef(0)
   const [videoEl, setVideoEl] = useState(null)
+  const overlayRef = useRef(false)
+  const sendingRef = useRef(false)
+  const overlayDirtyRef = useRef(false) // 有新画面等待推送
+  const overlayLastSendRef = useRef(0)
+  const overlayMsRef = useRef(200) // 来自 exe 的可调刷新间隔(ms)
+  const overlayPxRef = useRef({ w: 340, h: 340 }) // exe 悬浮窗物理像素尺寸
+  const outCanvasRef = useRef(null) // 按悬浮窗尺寸重采样的输出画布(1:1 给 exe,避免二次缩放)
+  const overlayZoomRef = useRef(4) // 悬浮窗内地图缩放(exe 可调,百分比/100)
+  const overlayTokenRef = useRef('') // 推帧令牌:拒绝旧页面/旧标签页的帧
+  const overlayLastChangeRef = useRef(0) // 最近一次画面变化时刻(5 秒静止停循环)
+  // 403 重推要用它:fetch 回调是异步的,那时 flushOverlay 闭包可能已过期,
+  // 走 ref 拿最新的那个函数(与 engineRef 同一手法)。
+  const flushOverlayRef = useRef(null)
 
   // 主题变化后重读配色:canvas 拿不到 var(),只能读 computed style 后缓存。
   // 配色不进内容签名(它是绘制参数不是内容),故必须手动作废签名——否则换主题后
@@ -199,6 +230,11 @@ export function usePip(engine, theme) {
     return () => {
       // StrictMode 下 effect 会跑两次,这里必须彻底拆掉,否则残留第二条流。
       stop()
+      overlayRef.current = false
+      fetch('/api/overlay/hide', {
+        method: 'POST',
+        headers: { 'X-Overlay-Token': overlayTokenRef.current },
+      }).catch(() => {})
       if (streamRef.current) {
         for (const t of streamRef.current.getTracks()) t.stop()
         streamRef.current = null
@@ -215,13 +251,17 @@ export function usePip(engine, theme) {
   const drawFrame = useCallback(() => {
     const cv = canvasRef.current
     const eng = engineRef.current
-    if (!cv || !eng) return
+    if (!cv || !eng) return false
     // ⚠️ 先唤醒主地图的 RAF:玩家站着不动时它会停(省 CPU),此时
     // frameStateRef / stRef 停在上一次的位置上,小窗就会「定住」——
     // 只有 Ctrl+R 重挂组件才恢复(用户实测)。每帧 poke 一次代价极小。
     eng.pokeFrame?.()
     if (!paletteRef.current) paletteRef.current = readPalette()
-    const snap = buildSnap(eng, paletteRef.current, iconsRef.current, pipZoomRef.current)
+    const snap = buildSnap(eng, paletteRef.current, iconsRef.current,
+      overlayRef.current ? overlayZoomRef.current : pipZoomRef.current,
+      overlayRef.current ? overlayPxRef.current.w : 0)
+    // 保存最新帧快照:小窗悬停时用它反算「悬停在哪只精灵上」(见 overlay-hover 订阅)。
+    snapRef.current = snap
     const sig = frameSig(snap)
     // [临时调试] 暴露 PiP 帧循环状态,便于在控制台核对「为什么不动」。
     if (typeof window !== 'undefined') {
@@ -235,12 +275,14 @@ export function usePip(engine, theme) {
         hasRaf: !!eng.rafRef?.current,
       }
     }
-    if (sig === sigRef.current) { idleRef.current++; return }
+    if (sig === sigRef.current) { idleRef.current++; return false }
     sigRef.current = sig
     idleRef.current = 0
+    overlayLastChangeRef.current = performance.now()
     const ctx = cv.getContext('2d')
-    if (!ctx) return
+    if (!ctx) return false
     renderToCanvas(ctx, snap)
+    if (overlayRef.current) overlayDirtyRef.current = true
     // 手动模式:画完才推这一帧(自动模式由浏览器自己按帧率取,不需要也不能推)。
     if (manualRef.current) {
       const track = streamRef.current && streamRef.current.getVideoTracks()[0]
@@ -248,14 +290,86 @@ export function usePip(engine, theme) {
         try { track.requestFrame() } catch { /* stream 已停,忽略 */ }
       }
     }
+    return true
   }, [])
 
-  // 帧循环:按当前是否静止在快慢两档之间切换;静止时几乎不耗 CPU。
+  // 向 exe 推帧:用 PNG 无损(JPEG 压缩会把地图细线/文字压糊),
+  // 且按 exe 给的 ms 节流。drawFrame 只标记「有变化」,这里按节流决定什么时候发,
+  // 免得改间隔后把中间帧吞掉导致小窗停在旧画面上。
+  const flushOverlay = useCallback(() => {
+    if (!overlayRef.current || !overlayDirtyRef.current || sendingRef.current) return
+    const now = performance.now()
+    // 与循环同节奏:循环已按 overlayMsRef 调用本函数,这里只挡「同一毫秒内重复调用」
+    // (位置包 kick 与定时器 step 可能同时触发)。不按整周期节流 —— 否则计时器
+    // 早到一点点(47ms<50)就被挡掉、要等下一个 tick,实际间隔翻倍。
+    if (now - overlayLastSendRef.current < 8) return
+    const cv = canvasRef.current
+    if (!cv) return
+    // 先在浏览器里高质量重采样到 exe 窗口的物理像素尺寸,Go 端 1:1 贴图;
+    // 否则 512→340 由 GDI 缩放,细线/文字会从浏览器 PiP 那种清晰度掉一档。
+    const px = overlayPxRef.current
+    let out = outCanvasRef.current
+    if (!out) {
+      out = document.createElement('canvas')
+      outCanvasRef.current = out
+    }
+    if (out.width !== px.w || out.height !== px.h) {
+      out.width = px.w
+      out.height = px.h
+    }
+    const octx = out.getContext('2d')
+    if (!octx) return
+    octx.imageSmoothingEnabled = true
+    octx.imageSmoothingQuality = 'high'
+    octx.drawImage(cv, 0, 0, px.w, px.h)
+    sendingRef.current = true
+    overlayDirtyRef.current = false
+    overlayLastSendRef.current = now
+    out.toBlob((blob) => {
+      if (!blob) { sendingRef.current = false; return }
+      fetch('/api/overlay/frame', {
+        method: 'POST',
+        body: blob,
+        headers: { 'X-Overlay-Token': overlayTokenRef.current },
+      })
+        .then((resp) => {
+          // 403 = 令牌过期(exe 重启后 token 变了,本页还拿着旧的)。
+          // 之前只 catch 网络错误,403 被静默吞掉 → 永远不再推帧 → 小窗黑屏。
+          // 拉新 token 后立刻重推一帧(不能等循环:静止 5 秒后循环已停,
+          // 光置 dirty=true 永远不会被消费)。
+          if (resp.status === 403) {
+            fetch('/api/overlay/status').then((r) => r.json())
+              .then((d) => {
+                if (d && d.token) overlayTokenRef.current = d.token
+                overlayDirtyRef.current = true
+                overlayLastSendRef.current = 0 // 跳过节流,立刻重推
+                // 等 .finally 把 sendingRef 复位后再推(否则会被「发送中」挡住)。
+                setTimeout(() => flushOverlayRef.current?.(), 0)
+              }).catch(() => { overlayDirtyRef.current = true })
+          }
+        })
+        .catch(() => { overlayDirtyRef.current = true })
+        .finally(() => {
+          sendingRef.current = false
+          // ⚠️ 这里**只**复位 sendingRef,绝不在这里再调 flushOverlay:
+          // 上一版在此「发现 dirty 就立刻补发」→ 50ms 下 dirty 几乎恒真 →
+          // toBlob 未回来时又被 drawFrame 置 true → 无限补发 → 主线程被 PNG 编码打满
+          // → 整页卡死(用户实测「卡死」)。下一轮 step 自然会发,不必抢这一帧。
+        })
+    }, 'image/png')
+  }, [])
+  // 让 403 重推路径能拿到最新的 flushOverlay(drawFrame/flushOverlay 都是 [] 依赖,
+  // 实际引用稳定,但走 ref 更稳,免得将来加依赖后拿到旧闭包)。
+  flushOverlayRef.current = flushOverlay
+
+  // 浏览器原生 PiP 的帧循环(界面已下线,保留代码兼容;原生小窗不再用定时器轮询,
+  // 改为位置包/数据变化时按需绘制 —— 玩家不动时完全不渲染)。
   useEffect(() => {
     if (!active) return
     let cur = TICK_MOVING
     const tick = () => {
       drawFrame()
+      flushOverlay()
       // 连续多帧内容没变 → 玩家站着不动,降到慢速档;一旦有变化 drawFrame 会清零。
       const want = idleRef.current >= IDLE_FRAMES ? TICK_IDLE : TICK_MOVING
       if (want !== cur) { cur = want; schedule() }
@@ -266,7 +380,128 @@ export function usePip(engine, theme) {
     }
     schedule()
     return () => clearInterval(timerRef.current)
-  }, [active, drawFrame])
+  }, [active, drawFrame, flushOverlay])
+
+  // 原生小窗的渲染循环:移动时按 exe 的 ms 采样(保持平滑,不依赖位置包节奏);
+  // 连续多次内容不变后整个循环自动停掉 —— 既不卡顿,静止时也没有定时绘制。
+  // 新位置包/图层数据变化会通过 ensureOverlayLoop 把它重新拉起。
+  const ensureOverlayLoop = useCallback(() => {
+    if (!overlayRef.current || overlayTimerRef.current) return
+    // 采样间隔就用用户填的 ms(下限 50,上限 2000 与服务端一致)——
+    // 之前 Math.min(TICK_MOVING=100, ms) 把上限卡在 100ms,填 50ms 也白填(用户实测延迟高)。
+    const activeMs = Math.max(50, Math.min(2000, overlayMsRef.current || 200))
+    const step = () => {
+      overlayTimerRef.current = 0
+      if (!overlayRef.current) return
+      try {
+        drawFrame()
+        flushOverlay()
+      } catch (e) {
+        // catch 住但不打印整栈(防止日志刷屏);保证循环不断。
+        // 之前任一次 drawFrame 抛异常 → step 后续一行不执行 → 定时器断 → 卡死。
+        console.warn?.('[overlay] step 出错', e)
+      } finally {
+        // 5 秒没有画面变化就停止循环(不再额外降速);静止心跳已被上游过滤,
+        // 不会把循环重新拉起。新位置/数据变化会通过 ensureOverlayLoop 恢复。
+        if (overlayRef.current && performance.now() - overlayLastChangeRef.current < 5000) {
+          overlayTimerRef.current = setTimeout(step, activeMs)
+        }
+      }
+    }
+    overlayTimerRef.current = setTimeout(step, activeMs)
+  }, [drawFrame, flushOverlay])
+
+  useEffect(() => {
+    if (!overlayActive) return
+    ensureOverlayLoop()
+    return () => {
+      if (overlayTimerRef.current) {
+        clearTimeout(overlayTimerRef.current)
+        overlayTimerRef.current = 0
+      }
+    }
+  }, [overlayActive, ensureOverlayLoop])
+
+  // 数据变化(野生宠/采集物/图层/设置等)时重绘。位置包不走这里(见下面的 onPos)。
+  useEffect(() => {
+    if (!overlayActive) return
+    const changed = drawFrame()
+    flushOverlay()
+    // 只有画面内容真的变了才拉起循环;引擎对象因其它原因重渲染时不要平白重启。
+    if (changed) ensureOverlayLoop()
+  }, [engine, overlayActive, drawFrame, flushOverlay, ensureOverlayLoop])
+
+  // 位置包到来时立即画一帧,并确保渲染循环在跑(平滑由循环按固定节奏采样)。
+  useEffect(() => {
+    if (!overlayActive) return
+    const eng = engineRef.current
+    if (!eng?.onPos) return
+    const kick = (moved) => {
+      // 静止心跳(moved=false)不唤醒渲染循环;数据变化走上面的 engine effect。
+      if (moved === false) return
+      if (!overlayRef.current) return
+      drawFrame()
+      flushOverlay()
+      ensureOverlayLoop()
+    }
+    const off = eng.onPos(kick)
+    return () => { if (off) off() }
+  }, [overlayActive, drawFrame, flushOverlay, ensureOverlayLoop])
+
+  // 原生悬浮窗的开关/设置由 exe 主窗口控制:轮询兜底 + SSE 即时推送。
+  const applyOverlayState = useCallback((d) => {
+    if (!d) return
+    // token 变了(通常是 exe 重启后重新生成的):旧页面手里的 token 立即失效。
+    // 必须把这一帧重推一次,否则 403 stale page 被静默吞掉 → exe 收不到帧 → 黑屏
+    // (2026-12-22 用户反馈「重启 exe 后画中画黑屏」)。
+    let tokenChanged = false
+    if (d.token && d.token !== overlayTokenRef.current) {
+      overlayTokenRef.current = d.token
+      tokenChanged = true
+    }
+    if (d.ms) { overlayMsRef.current = d.ms; setOverlayMs(d.ms) }
+    let redraw = false
+    if (d.pxW > 0 && d.pxH > 0
+      && (overlayPxRef.current.w !== d.pxW || overlayPxRef.current.h !== d.pxH)) {
+      overlayPxRef.current = { w: d.pxW, h: d.pxH }
+      redraw = true
+    }
+    if (d.zoom && overlayZoomRef.current !== d.zoom / 100) {
+      overlayZoomRef.current = d.zoom / 100
+      redraw = true
+    }
+    if (d.on && !overlayRef.current) {
+      overlayRef.current = true
+      setOverlayActive(true)
+      sigRef.current = ''
+      overlayLastSendRef.current = 0
+      overlayDirtyRef.current = true
+      overlayLastChangeRef.current = performance.now()
+      drawFrame()
+    } else if (!d.on && overlayRef.current) {
+      overlayRef.current = false
+      setOverlayActive(false)
+    }
+    if (d.on && overlayRef.current && (redraw || tokenChanged)) {
+      sigRef.current = ''
+      overlayDirtyRef.current = true
+      const changed = drawFrame()
+      flushOverlay() // token 变了即便内容没变也把当前帧重推一次(403 已被上面拦下)
+      if (changed) ensureOverlayLoop()
+    }
+  }, [drawFrame, flushOverlay, ensureOverlayLoop])
+
+  useEffect(() => {
+    const sync = () => {
+      fetch('/api/overlay/status').then((r) => r.json())
+        .then(applyOverlayState).catch(() => {})
+    }
+    sync()
+    const id = setInterval(sync, 1500)
+    // SSE 即时事件:exe 改间隔/圆角/宽高/地图大小时立刻重绘,不依赖被节流的定时器。
+    const off = subscribe('overlay', (d) => applyOverlayState(d), { onOpen: sync })
+    return () => { clearInterval(id); off() }
+  }, [applyOverlayState])
 
   // 退出清理:用户点小窗的 ✕、或切了别的视频进 PiP,都会触发 leavepictureinpicture。
   useEffect(() => {

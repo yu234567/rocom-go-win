@@ -73,14 +73,26 @@ type gatherTracker struct {
 	// 「npc xxx 不在观测里」。但**坐标是真的**,拿它去点位表里比对能反查出 R,
 	// 精度是厘米级(点位表与服务器实体用同一套世界坐标)。
 	coordSeen map[uint64]scene.Position
+	// diagSeen:诊断日志去重 —— 同一 actorID 的 0x0137 诊断只打一次,
+	// 避免每天几百行 `[采集诊断]` 把场景切换/龙龙骰/采集记录冲到窗口上限外
+	// (用户实测窗口「日志满了没新日志」)。每次 resetGathers 会重建 tracker,自然清空。
+	diagSeen map[uint64]bool
+	// lastEmptyLogAt:0x0243 空壳诊断日志的限流时间戳(10 秒一条)。
+	lastEmptyLogAt time.Time
 	// pendingRefresh:交互那一棵的刷新点 id(→ POI.R)。确认产出时 marks 里可能已经
 	// 没有该实体了(普通采集物采完服务器立刻撤),故必须在这里先存一份。
 	pendingRefresh int32
+	// lastItemPickAt:上一次用「奖励物品 id」认出采集点的时刻。
+	// 撞矿(投掷)一次会爆出一串奖励包(实测一矿 8~10 包),每包都能按物品 id 定位到
+	// 「同品种最近的未采点」—— 不设冷却的话一矿会把附近好几个同类点都标成已采。
+	// 故 3 秒内只认第一包(与 gatherRewardWindow 同理)。
+	lastItemPickAt time.Time
 
 	// recentLeft / leftAt:刚离开 AOI 的实体 actorID → (刷新点 id, 离开时刻)。
 	//
-	// 为什么要它:**丢精灵采**根本不发 0x0137,只有 0x0202 END_THROW + 0x0243 奖励。
-	// 那种情况 pendingPick 恒为 0,只能靠「最近一两秒内离开的那一个」兜底识别。
+	// 只用于 0x0137 先到、实体已离开(marks 为空)时把这次已知交互关联回刷新点;
+	// 不再拿它去猜「没交互过的奖励属于哪棵采集物」——0x0243 是所有物品产出的
+	// 通用通知,靠最近离开反推会把捕捉/任务奖励误标成采集。
 	recentLeft map[uint64]int32
 	leftAt     map[uint64]time.Time
 
@@ -143,6 +155,7 @@ func newGatherTracker(res int32) *gatherTracker {
 		interacted: map[uint64]bool{},
 		dropSeen:   map[string]bool{},
 		coordSeen:  map[uint64]scene.Position{},
+		diagSeen:   map[uint64]bool{},
 		res:        res,
 	}
 }
@@ -214,8 +227,8 @@ func (p *Pipeline) observeGathers(conn, acc string, body []byte, now time.Time, 
 	// 不需要也不该记成持久状态。
 	for _, id := range scene.ParseActorLeave(body) {
 		if m, ok := ts.marks[id]; ok {
-			// 留一份 actorID→refreshID + 离开时刻:丢精灵采不发 0x0137,
-			// confirmGatherPick 只能靠「最近离开的那一个」兜底识别(见 recentLeft)。
+			// 留一份 actorID→refreshID + 离开时刻,供 0x0137 交互请求先于实体/晚于
+			// 实体时还原刷新点(见 noteGatherPick)。奖励确认不再使用它兜底。
 			if m.refreshID != 0 {
 				ts.recentLeft[id] = m.refreshID
 				ts.leftAt[id] = now
@@ -280,17 +293,63 @@ func (p *Pipeline) noteThrowTargets(conn string, body []byte, now time.Time) {
 	}
 	// 多个目标时取第一个能查到采集物身份的:一次投掷只会采到一样东西,
 	// 其余目标多半是野生宠(被打到但没被采)。
+	//
+	// ⚠️ 矿的采集流程(用户口述):丢精灵 → 精灵撞矿 → **矿碎成多个碎片实体** →
+	// 精灵去捡碎片。所以 0x0202 里的 throw_target_npc_infos 多是**碎片实体**
+	// (点位表没有它们的品种 → observeGathers 过滤掉了,只进了 coordSeen),
+	// 不是矿本身 → marks/seen 查不到。
+	// 故加第三级:碎片在 coordSeen 里有**真实坐标** → GatherAt 反查最近的矿点。
 	for _, id := range ids {
 		if m, ok := ts.marks[id]; ok && m.refreshID != 0 {
-			ts.pendingPick, ts.pendingSince, ts.pendingRefresh = id, now, m.refreshID
+			ts.noteThrowPending(id, m.refreshID, now)
+			log.Printf("[采集诊断] 0x0202 投掷命中 marks: id=%d → rid=%d (共 %d 个目标, 队列 %d)", id, m.refreshID, len(ids), len(ts.pendingQ))
 			return
 		}
 		if s0, ok := ts.seen[id]; ok && now.Sub(s0.at) < gatherSeenTTL && s0.refreshID != 0 {
-			ts.pendingPick, ts.pendingSince, ts.pendingRefresh = id, now, s0.refreshID
+			ts.noteThrowPending(id, s0.refreshID, now)
+			log.Printf("[采集诊断] 0x0202 投掷命中 seen: id=%d → rid=%d (共 %d 个目标, 队列 %d)", id, s0.refreshID, len(ids), len(ts.pendingQ))
+			return
+		}
+		if pos, ok := ts.coordSeen[id]; ok && (pos.X != 0 || pos.Y != 0) {
+			if poi, d2, ok2 := p.db.GatherAt(uint32(cs.res), pos.X, pos.Y); ok2 && d2 <= 300*300 {
+				ts.noteThrowPending(id, poi.R, now)
+				log.Printf("[采集诊断] 0x0202 投掷命中 coordSeen(碎片坐标): id=%d %d,%d → rid=%d (d2=%d, 队列 %d)",
+					id, pos.X, pos.Y, poi.R, d2, len(ts.pendingQ))
+				return
+			}
+		}
+	}
+	// 诊断:把每个目标在各表里的命中情况打出来,便于确认它到底是碎片还是别的。
+	hasMark, hasSeen, hasCoord := 0, 0, 0
+	for _, id := range ids {
+		if _, ok := ts.marks[id]; ok { hasMark++ }
+		if _, ok := ts.seen[id]; ok { hasSeen++ }
+		if _, ok := ts.coordSeen[id]; ok { hasCoord++ }
+	}
+	log.Printf("[采集诊断] 0x0202 投掷目标都没命中 marks/seen/coord (共 %d 个目标: %v; mark=%d seen=%d coord=%d)",
+		len(ids), ids, hasMark, hasSeen, hasCoord)
+}
+// noteThrowPending 记一次投掷命中的采集物到待确认队列(按 refreshID 去重)。
+//
+// ⚠️ 为什么用**队列**而不是单槽:用户常**同时**丢好几只精灵去打多个矿点
+// (实测一次 6 个矿点一起采)。0x0202 会连着来好几条(一条一个目标),0x0243 的
+// 产出随后才到 —— 单槽会被后面的命中覆盖,只能确认最后一个,其余全漏。
+// 同一块矿会先后被命中两次(矿本体 actor + 碎片的 actor),refreshID 相同 →
+// 按 refreshID 去重,只留一条。
+func (ts *gatherTracker) noteThrowPending(id uint64, rid int32, now time.Time) {
+	ts.pendingPick, ts.pendingSince, ts.pendingRefresh = id, now, rid
+	for i := range ts.pendingQ {
+		if ts.pendingQ[i].refreshID == rid {
+			ts.pendingQ[i].at = now // 同一刷新点只留一条(更新时间戳)
 			return
 		}
 	}
+	ts.pendingQ = append(ts.pendingQ, gatherPending{actorID: id, refreshID: rid, at: now})
+	if len(ts.pendingQ) > 16 {
+		ts.pendingQ = ts.pendingQ[len(ts.pendingQ)-16:] // 防御:异常情况下别无限增长
+	}
 }
+
 func (p *Pipeline) noteGatherPick(conn string, body []byte, now time.Time) {
 	// (见下方 noteThrowTargets —— 投掷采集走另一条路)
 	cs := p.conns[conn]
@@ -323,15 +382,58 @@ func (p *Pipeline) noteGatherPick(conn string, body []byte, now time.Time) {
 			rid = poi.R
 		}
 	}
-	// ⚠️ rid 可能是 0(交互的那个实体根本没进过 marks)。典型场景:**同场景传送后
-	// 服务器不发周边实体快照**(实测 0x014a 完全缺失,只能等玩家走动触发 0x0414 增量),
-	// 此时 marks 是空的,但玩家照样能在「全部采集物」图层看到候选点并走过去采 ——
-	// 那种情况下联查不到 actor_id→refreshID,只能先记 pendingPick,等奖励到达时
-	// 按玩家坐标就近反推(见 confirmGatherPick 的距离兜底)。以前在这里直接 return,
-	// 导致这类采集**永远记不进 picked**(用户实测「传送后采的不变灰」)。
+	// 同场景传送后服务器不发周边实体快照(0x014a 缺失),marks/seen 可能都是空的;
+	// 但 0x0137 自己带 npc_pt(5),坐标与点位表同一套世界坐标,可以厘米级反查刷新点。
+	// 这一级同时起到**过滤**作用:家园小窝、星星、宝箱等非采集物交互的坐标不在采集
+	// 点位表里,直接不记待确认 —— 否则它们后续的 0x0243 奖励会被误算成采集。
+	if rid == 0 {
+		if x, y, _, ok := scene.ParseNpcNextActPt(body); ok {
+			if poi, d2, ok2 := p.db.GatherAt(uint32(cs.res), x, y); ok2 && d2 <= 100*100 {
+				rid = poi.R
+			}
+		}
+	}
+	if rid == 0 {
+		// [采集诊断] 0x0137 交互了、却没认成采集物 —— 打一行定位断点(坐标/res/marks)。
+		// 同一 actorID 只打一次:用户每按一次交互会连发 2~4 条 0x0137(实测一天几百行),
+		// 无脑刷屏会把场景切换/龙龙骰/采集记录这些关键日志冲到窗口上限外(用户反馈
+		// 「日志满了没新日志」)。去重后同一实体只留一条诊断。
+		if !ts.diagSeen[npcID] {
+			ts.diagSeen[npcID] = true
+			x, y, _, hasPt := scene.ParseNpcNextActPt(body)
+			_, hasMark := ts.marks[npcID]
+			s0, hasSeen := ts.seen[npcID]
+			_, hasRL := ts.recentLeft[npcID]
+			_, hasCoord := ts.coordSeen[npcID]
+			log.Printf("[采集诊断] 0x0137 npcID=%d res=%d pt=(%d,%d) hasPt=%v fields=%v | mark=%v seen=%v(rid=%d) rl=%v coord=%v | marks=%d seen=%d → 未认成采集物",
+				npcID, cs.res, x, y, hasPt, scene.NpcNextActFieldNums(body),
+				hasMark, hasSeen, s0.refreshID, hasRL, hasCoord, len(ts.marks), len(ts.seen))
+		}
+		return // 这次 0x0137 交互不是采集物,不占用待确认队列
+	}
+	if !ts.diagSeen[npcID] {
+		ts.diagSeen[npcID] = true
+		log.Printf("[采集诊断] 0x0137 交互 npcID=%d res=%d → rid=%d", npcID, cs.res, rid)
+	}
 	ts.pendingPick, ts.pendingSince = npcID, now
 	ts.pendingRefresh = rid
 	ts.interacted[npcID] = true
+	// 同一个实体连点(采矿石常见:按一次没反应就再按)只保留一条队列条目。
+	//
+	// 不判重的话,3 次连点会塞 3 条,而服务器通常只给 1 次产出 ——
+	// 剩下的旧条目会把**后续别的采集**(花/另一块矿)的奖励错配给这条旧实体,
+	// 表现就是「矿采了却没记录」(用户反馈矿比花漏得多)。
+	dup := false
+	for i := range ts.pendingQ {
+		if ts.pendingQ[i].actorID == npcID {
+			ts.pendingQ[i].at = now // 已在队列里:更新时间戳即可
+			dup = true
+			break
+		}
+	}
+	if dup {
+		return
+	}
 	// 同时入队:连点采集时 0x0137 会连着来好几条,而 0x0243 一物一包随后才到。
 	// 只留单槽会被后来的覆盖,前面几次永远等不到确认(实测连采 6 个只灰 3 个)。
 	ts.pendingQ = append(ts.pendingQ, gatherPending{actorID: npcID, refreshID: rid, at: now})
@@ -356,6 +458,14 @@ func (p *Pipeline) confirmGatherPick(conn, acc string, reward []byte, now time.T
 		return
 	}
 	if !gatherRewardHasGoods(reward) {
+		if len(ts.pendingQ) > 0 || ts.pendingPick != 0 {
+			// 限流:空壳包很常见(一矿爆 8~10 包),只在待确认非空时打,
+			// 且 10 秒内最多一条(避免刷屏把关键日志冲掉)。
+			if ts.lastEmptyLogAt.IsZero() || now.Sub(ts.lastEmptyLogAt) >= 10*time.Second {
+				ts.lastEmptyLogAt = now
+				log.Printf("[采集诊断] 0x0243 空壳(无产出) — 待确认队列 %d 条不动", len(ts.pendingQ))
+			}
+		}
 		return // 空壳:什么都没采到,标记保留
 	}
 	// ⚠️ 这里**不再**按时间窗合并奖励包。
@@ -369,6 +479,9 @@ func (p *Pipeline) confirmGatherPick(conn, acc string, reward []byte, now time.T
 	src := "0x0137"
 	// 优先从待确认队列取最早的一条:连采时每包奖励对应一次交互,逐一配对。
 	// 队列里超时的(那次交互落空了)直接丢掉。
+	// ⚠️ 队列空/全超时**不 return**:仍要往下走「奖励物品 id 定位」那一级 ——
+	// 实测撞矿(0x0202 投掷)的目标 id 不在 marks/seen 里(被打中的是碎片实体,
+	// 不是矿本身),pendingPick 记不上 → 以前直接 return 丢弃,表现就是「矿漏了」。
 	if len(ts.pendingQ) > 0 {
 		found := false
 		for len(ts.pendingQ) > 0 {
@@ -382,13 +495,18 @@ func (p *Pipeline) confirmGatherPick(conn, acc string, reward []byte, now time.T
 			break
 		}
 		if !found {
-			return // 队列里的交互都已超时,这次产出不属于它们
+			log.Printf("[采集诊断] 0x0243 有产出,但 pendingQ 里的交互全超时 → 走物品id兜底")
 		}
 	} else {
 		if ts.pendingPick == 0 || now.Sub(ts.pendingSince) > gatherPickTimeout {
-			return // 没有待确认 / 已超时(产出不属于这次交互)
+			if ts.pendingPick != 0 {
+				log.Printf("[采集诊断] 0x0243 有产出但单槽 pendingPick=%d 超时 → 走物品id兜底", ts.pendingPick)
+			} else {
+				log.Printf("[采集诊断] 0x0243 有产出但无待确认 → 走物品id兜底")
+			}
+		} else {
+			id, rid = ts.pendingPick, ts.pendingRefresh
 		}
-		id, rid = ts.pendingPick, ts.pendingRefresh
 	}
 	// ⚠️ 这里不再用 pendingSince 判超时:队列取出来的那条已经按自己的 at 筛过了,
 	// 而 pendingSince 是**最后一条**交互的时刻,拿它判会把队列里的旧条目全部误杀。
@@ -428,7 +546,11 @@ func (p *Pipeline) confirmGatherPick(conn, acc string, reward []byte, now time.T
 	// ⑥ 用**奖励包里的物品 id**定位:0x0243 里带着采到的物品(实测 100624 = 喷气菇),
 	// 而 POI.I 正是同一件物品,据此把候选收窄到「同品种的那几个点」再取最近的。
 	// 这是信息量最大的一级 —— 密集区最近两点只隔 1 米,光看距离必错,有了品种就不会。
-	if rid == 0 && cs.pos.X != 0 {
+	//
+	// ⚠️ 3 秒冷却:撞矿一次会爆出一串奖励包(实测一矿 8~10 包),每包都能按物品 id
+	// 定位到「同品种最近的未采点」→ 不设冷却一矿会把附近好几个同类点都标成已采。
+	// 故同一窗口里只认第一包(与 gatherRewardWindow 同理)。
+	if rid == 0 && cs.pos.X != 0 && (ts.lastItemPickAt.IsZero() || now.Sub(ts.lastItemPickAt) >= 3*time.Second) {
 		if items := gatherRewardItemIDs(reward); len(items) > 0 {
 			if idx := p.db.GatherByItem(uint32(cs.res)); idx != nil {
 				var bestR int32
@@ -451,54 +573,16 @@ func (p *Pipeline) confirmGatherPick(conn, acc string, reward []byte, now time.T
 				if bestR != 0 && bestD <= 3000*3000 {
 					rid = bestR
 					src = "物品id"
+					ts.lastItemPickAt = now // 冷却窗口起点(见上)
 				}
 			}
 		}
 	}
-	// ⚠️ 丢精灵采**根本不发 0x0137**,pendingPick 恒为 0。用 recentLeft 兜底:
-	// 挑最近 gatherPickTimeout 内离开 AOI 的那个实体 —— 它在一两秒内消失、
-	// 紧接着就是有产出的奖励,判据足够可靠。不加这条,丢精灵采永远记不进 picked。
-	if rid == 0 {
-		var bestID uint64
-		var bestAt time.Time
-		for lid, lat := range ts.leftAt {
-			if now.Sub(lat) > gatherPickTimeout {
-				continue
-			}
-			if lat.After(bestAt) {
-				bestID, bestAt = lid, lat
-			}
-		}
-		if bestID != 0 {
-			id, rid = bestID, ts.recentLeft[bestID]
-			src = "recentLeft"
-			// ⚠️ 用完立刻删:否则这一条会在每一次后续奖励里被重复选中,
-			// 表现为「一次采集记了七八个点」(实测 02:40:31 同一秒写下 7 条)。
-			delete(ts.recentLeft, bestID)
-			delete(ts.leftAt, bestID)
-		}
-	}
-	// ③ 最后一级兜底:挑**离玩家最近**的那个已收录采集物。
-	// 丢精灵采只有 0x0200 → 0x02f5 → 0x0202 + 奖励,既没有 0x0137(交互),
-	// 被采的那个实体也不一定发 leave —— pendingPick 与 recentLeft 都是空的(实测)。
-	// 而玩家采东西必然就在它旁边,取最近的一个是可靠且无害的近似。
-	if rid == 0 && cs.pos.X != 0 {
-		var bestID uint64
-		var bestD int64 = -1
-		for id, m := range ts.marks {
-			dx := int64(m.pos.X - cs.pos.X)
-			dy := int64(m.pos.Y - cs.pos.Y)
-			d := dx*dx + dy*dy
-			if bestD < 0 || d < bestD {
-				bestD, bestID = d, id
-			}
-		}
-		// 只在 30m 以内采信(与星星的 starCollectRadius 同量级),避免玩家在远处时误认。
-		if bestID != 0 && bestD <= 3000*3000 {
-			id, rid = bestID, ts.marks[bestID].refreshID
-			src = "marks距离"
-		}
-	}
+	// ⚠️ 不再做「recentLeft / 离玩家最近的采集物」兜底。
+	// 0x0243 是所有物品产出的通用奖励通知,捕捉精灵、任务、活动都可能发;
+	// 以前只要最近有采集物离开 AOI 或附近有采集物,任何一次奖励都会把它标成已采
+	// (实测用户没有采集,日志却连续写「来源 recentLeft / marks距离」)。
+	// 现在只认:本次 0x0137/0x0202 交互过的实体,或奖励物品 id 对得上的采集物。
 	// ④ 到此仍认不出就**不记录**。
 	//
 	// 曾经还有一级「按玩家坐标取最近未采点」的兜底,实测基本必错:同场景传送后
@@ -768,14 +852,15 @@ func (p *Pipeline) pushGathers(conn, acc string, now time.Time) {
 	// 进程重启后是空的。以前只推内存那份,结果一重启/一重连,推送里 picked 就是空列表,
 	// 前端整份替换后「已采」全变回未采(用户实测「重启 exe 后灰的又亮了」)。
 	// handleGathers 也做同样的合并,但推送走的是 SSE 全量广播,不经过它。
-	for rid := range p.st.GatherPickedAt(acc, cs.worldOwner) {
+	at := p.st.GatherPickedAt(acc, cs.worldOwner)
+	for rid := range at {
 		if !seen[rid] {
 			picked = append(picked, rid)
 			seen[rid] = true
 		}
 	}
 	sort.Slice(picked, func(i, j int) bool { return picked[i] < picked[j] })
-	payload := server.GatherPayload{Account: acc, SceneResID: ts.res, Gathers: marks, Picked: picked}
+	payload := server.GatherPayload{Account: acc, SceneResID: ts.res, Gathers: marks, Picked: picked, PickedAt: at}
 	// 最近一次整份作废的时刻(传送/换场景):前端据此在重置后的窗口里给「走几步加载」提示。
 	if cs != nil && !cs.gatherResetAt.IsZero() {
 		payload.ResetAt = cs.gatherResetAt.UnixMilli()

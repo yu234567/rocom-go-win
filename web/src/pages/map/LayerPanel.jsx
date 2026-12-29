@@ -92,6 +92,17 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
                   <button className="map-collect-btn" onClick={pois.growGatherPx}
                     aria-label="采集物点位图标放大">＋</button>
                 </div>
+                {/* 已采集点位的不透明度:原先写死 50%,底图花纹深时容易淡到看不清,
+                    故给一个可调项(主地图与画中画共用同一个值)。 */}
+                <div className="map-medal-row"
+                  title={`已采集点位的显示不透明度：${pois.collectedOpacity}%（0=完全看不见）`}>
+                  <button className="map-collect-btn" onClick={pois.shrinkCollectedOpacity}
+                    aria-label="已采集不透明度降低">－</button>
+                  <span className="map-layer-name">已采集不透明度</span>
+                  <span className="muted">{pois.collectedOpacity}%</span>
+                  <button className="map-collect-btn" onClick={pois.growCollectedOpacity}
+                    aria-label="已采集不透明度提高">＋</button>
+                </div>
                 {gatherOpen && (
                   <div className="map-route-list">
                     {gks.map((k) => (
@@ -176,6 +187,21 @@ export default function LayerPanel({ pois, wilds, gathers, paint, routes, collap
               aria-label="不画已离开视野的灰点" aria-pressed={wilds.hideStale}><IconCheck size={13} /></button>
             <span className="map-layer-name">不画已离开视野的</span>
             <span className="muted">{wilds.staleTotal}</span>
+          </div>
+          {/* 一键清理:把所有稀有精灵标记(含灰点)清掉。地图上灰点堆多了要手动
+              一个个消是不可能的,故给一个明确的出口(后端会同时清 tracker 与库)。 */}
+          <div className="map-layer-row">
+            <button className="map-layer-btn map-wild-clear"
+              onClick={async () => {
+                if (await confirmDialog({
+                  message: '清理当前所有稀有精灵标记(含已离开视野的灰点)?',
+                  okText: '清理', danger: true,
+                })) wilds.clearAll()
+              }}
+              title="清空当前所有稀有精灵标记(含灰点);清完会重新累积新的">
+              <IconRefresh size={14} />
+              <span className="map-layer-name">清理稀有精灵图标</span>
+            </button>
           </div>
           {/* 「离开视野的稀有也显示」:异色/炫彩与 ±100 满声的宠离开视野后常要回去找,
               开了上面的「不画灰点」也不该把它们一起抹掉(见 useWildPets 的 keep)。默认开。

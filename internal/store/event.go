@@ -67,6 +67,35 @@ func (sc *Scoped) ClearEvents() error {
 }
 
 // CountEvents 返回本账号事件总数(即自上次清空以来获得的宠物数,失去事件不入库)。
+// CatchCountByBase 按**当前形态 base_conf_id** 统计本账号的捕捉次数。
+//
+// 用途:精灵图鉴页「已捕捉 N 只」。优先用图鉴登录包里的 catch_info(见
+// handbook_catch),但那份数据只在登录时才有;事件表是实时累积的,两者取较大值
+// 才不会「刚抓完刷新页面就掉回 0」。
+//
+// 关联口径:events.gid → pets.gid 取 base_conf_id(事件表只存 species 名,
+// 而图鉴按 base id 排,故必须经 pets 表转一道)。同一 gid 可能有多条事件
+// (重复获得),这里按 base 汇总计数即可。
+func (sc *Scoped) CatchCountByBase() (map[uint32]uint32, error) {
+	rows, err := sc.rdb.Query(`
+SELECT p.base_conf_id, COUNT(*)
+FROM events e JOIN pets p ON e.gid=p.gid AND e.account=p.account
+WHERE e.account=? AND e.sub_kind='捕捉'
+GROUP BY p.base_conf_id`, sc.account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uint32]uint32{}
+	for rows.Next() {
+		var base, n uint32
+		if rows.Scan(&base, &n) == nil {
+			out[base] = n
+		}
+	}
+	return out, rows.Err()
+}
+
 func (sc *Scoped) CountEvents() (int, error) {
 	var n int
 	err := sc.rdb.QueryRow(`SELECT COUNT(*) FROM events WHERE account=?`, sc.account).Scan(&n)

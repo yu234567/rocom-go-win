@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { getWildPets, subscribe } from '../../api'
+import { getWildPets, clearWildPets, subscribe } from '../../api'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { useRangeRules } from '../../hooks/useRangeRules'
 import { matchRangeRule } from '../../utils/rules'
@@ -261,6 +261,13 @@ export function useWildPets(account) {
 
   const toggleOpen = () => setOpen((prev) => !prev)
 
+  // 一键清理当前所有稀有精灵标记(含已离开视野的灰点)。
+  // 后端会把管线 tracker 与 wild_rare 持久记录一并清掉并广播空列表,故这里
+  // 只需发请求 —— 清屏由 SSE 推回来,不用本地手动 setData(否则和推送竞争)。
+  const clearAll = useCallback(async () => {
+    await clearWildPets()
+  }, [])
+
   // marks 与计数只依赖 pets/allPets/on/rangeRules/dual(位置推送不碰这几个 state),用 useMemo
   // 缓存:玩家移动时 position 高频推送 → MapPage 重渲染,但这里跳过全部过滤/计数重算,marks
   // 引用不变 → 标记层子组件(MapPage 的 WildLayer,React.memo)整层不重渲染。
@@ -324,6 +331,7 @@ export function useWildPets(account) {
     hideStale, toggleHideStale,
     keepPrecious, toggleKeepPrecious,
     rarePx, growRarePx, shrinkRarePx,
+    clearAll,
     notify, toggleNotify, notifyDualOnly, toggleNotifyDualOnly,
     notifyKind, toggleNotifyKind,
   }

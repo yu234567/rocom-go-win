@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  getAdminStatus, adminSetup, adminLogin, adminLogout,
-  getAdminToken, setAdminToken, adminWildPetOptions, adminListInjects,
+  getAdminStatus, adminLogout,
+  setAdminToken, adminWildPetOptions, adminListInjects,
   getAccounts, adminConfig, adminConfigSave, adminWebAddrConfirm,
 } from '../../api'
-import AdminLoginCard from './AdminLoginCard'
 import CatchStatsCard from './CatchStatsCard'
 import PlaySessionsCard from './PlaySessionsCard'
 import RulesCard from './RulesCard'
@@ -27,38 +26,18 @@ const TABS = [
 ]
 
 // 管理员面板(隐式入口:导航不显示,需手动输入 #/admin 进入)。
-// 首次进入引导设置密码,之后凭密码登录。
 //
-// 登录后是三个分页(见 TABS):一屏只放一类动作,免得在长页里滚着滚着
-// 把「投个假精灵」和「改个数据源」挨在一起点了。
-//
-// 本文件只保留「会话」与「多个面板共用的数据」:
-//   - 会话:未配置则引导设密码,已配置则登录;401 视为会话失效踢回登录页。
-//   - 共用数据:账号列表、可投放形态、当前注入列表、运行配置——它们被两个以上面板用到,
-//     故统一在此拉取并下发,避免重复请求与两份不同步的副本。
-// 各面板自己的数据与表单状态都在各自文件里(见 pages/admin/),新增功能请加卡片而非堆这里。
+// ⚠️ 无密码:面板只监听 127.0.0.1、本机自用,打开即用,无需登录。
+// 登录卡片与令牌逻辑保留为空操作,避免改动其它卡片(它们仍靠 requireAdmin 放行)。
 export default function Admin() {
   // 分页落在 URL 上(#/admin?tab=advanced):刷新与分享链接都停在同一页。
   // 切页用 replace —— 后退应当是「离开面板」,而不是在三个分页之间倒着走一遍。
   // (钩子必须在早退分支之前调用,故这一行留在顶部。)
   const [params, setParams] = useSearchParams()
-  const [loading, setLoading] = useState(true)   // 状态拉取中
-  const [configured, setConfigured] = useState(false)
-  const [authed, setAuthed] = useState(getAdminToken() !== '')
-  const [password, setPassword] = useState('')
-  const [confirmPw, setConfirmPw] = useState('')
-  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    getAdminStatus().then((s) => {
-      setConfigured(!!s.configured)
-      setAuthed(!!s.authed || getAdminToken() !== '')
-    }).catch(() => {})
-      .finally(() => setLoading(false))
-  }, [])
-
-  // 仅 401(令牌失效/未登录)才视为会话失效踢回登录页;其余错误(404/500/网络)只展示,不打断面板。
-  const kickIfUnauthed = useCallback((err) => { if (err.status === 401) setAuthed(false) }, [])
+  // 后端无密码后一律放行,不再有会话失效的概念;保留此函数以兼容各卡片的错误处理。
+  const kickIfUnauthed = useCallback(() => {}, [])
 
   // 账号列表:投放目标、PIN 管理、游玩记录筛选三处共用。
   const [accounts, setAccounts] = useState([])
@@ -89,6 +68,20 @@ export default function Admin() {
       .catch((err) => { setConfigError(err.message || '拉取配置失败'); kickIfUnauthed(err) })
   }, [kickIfUnauthed])
 
+  // 无密码:打开即用。等状态接口确认后端在线,然后直接拉面板共用数据。
+  // (loadPanelData 必须在 loadConfig 等定义之后声明 —— 否则引用未声明的 const 会触发 TDZ。)
+  const loadPanelData = useCallback(() => {
+    loadAccounts()
+    loadWildOptions()
+    loadInjects()
+    loadConfig()
+  }, [loadAccounts, loadWildOptions, loadInjects, loadConfig])
+
+  useEffect(() => {
+    getAdminStatus().then(() => { loadPanelData() }).catch(() => { loadPanelData() })
+      .finally(() => setLoading(false))
+  }, [loadPanelData])
+
   // saveConfig patch 只带本分页要改的字段(敏感项留空即不修改),其余交给后端沿用。
   //
   // **必须回带 smtpUser**:后端对 POST 的每一项是「给了就写」,而 smtpUser 是普通文本、
@@ -105,15 +98,6 @@ export default function Admin() {
       throw err
     }
   }, [config, loadConfig, kickIfUnauthed])
-
-  // 登录后拉共用数据,验证令牌可用(失败视为会话失效)。
-  useEffect(() => {
-    if (!authed) return
-    loadAccounts()
-    loadWildOptions()
-    loadInjects()
-    loadConfig()
-  }, [authed, loadAccounts, loadWildOptions, loadInjects, loadConfig])
 
   // —— 换端口后的交接 ——
   //
@@ -149,49 +133,12 @@ export default function Admin() {
     })
   }, [handoff]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const submit = async (e) => {
-    e.preventDefault()
-    setError('')
-    if (!configured && password !== confirmPw) {
-      setError('两次输入的密码不一致')
-      return
-    }
-    try {
-      const res = configured ? await adminLogin(password) : await adminSetup(password)
-      setAdminToken(res.token)
-      setPassword('')
-      setConfirmPw('')
-      setAuthed(true)
-      // 管理员免密标记:本会话已通过管理员认证,之后切到有 PIN 的账号直接放行(见 App.jsx)
-      sessionStorage.setItem('admin-unlocked', '1')
-    } catch (err) {
-      setError(err.message || '操作失败')
-    }
-  }
-
-  // 登出:只需清会话与令牌。各面板的数据在 authed 变 false 时随整棵子树卸载而自然重置,
-  // 无需逐个清空(原来的显式清空是冗余的,且新增面板时容易漏)。
+  // 无密码:登出只是清令牌的空操作(后端已不校验令牌),不改变「打开即用」的状态。
   const logout = async () => {
-    await adminLogout()
-    sessionStorage.removeItem('admin-unlocked')
-    setAuthed(false)
+    try { await adminLogout() } catch { /* ignore */ }
   }
 
   if (loading) return <div className="admin-page"><p className="admin-hint">加载中…</p></div>
-
-  if (!authed) {
-    return (
-      <AdminLoginCard
-        configured={configured}
-        password={password}
-        confirmPw={confirmPw}
-        error={error}
-        onPasswordChange={setPassword}
-        onConfirmChange={setConfirmPw}
-        onSubmit={submit}
-      />
-    )
-  }
 
   const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? TABS[0].id
 

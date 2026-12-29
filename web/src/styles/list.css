@@ -290,8 +290,10 @@
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* 奖牌是全名、不省略(它才 2~4 字);蛋组可能两组连写较长,故让奖牌先占、蛋组收缩。 */
-.pt-meta-i:first-child { flex: none; max-width: 55%; }
-.pt-meta-i:last-child { flex: 1 1 auto; }
+/* 奖牌可能多枚(大块头+婉转声…),不能只让第一枚占位:除蛋组外的都按内容宽度排,
+   蛋组单独标记 .pt-meta-egg 才允许收缩 —— 否则第二枚奖牌会被挤成省略号。 */
+.pt-meta-i:not(.pt-meta-egg) { flex: none; max-width: 55%; }
+.pt-meta-egg { flex: 1 1 auto; }
 .pt-medal-ic { width: 14px; height: 14px; object-fit: contain; flex: none; }
 
 /* ---- 量测(体重/身高):标签 + 值 + 百分位标尺 + 百分位 ----
@@ -327,6 +329,12 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pt-time { flex: none; font-size: 11px; }
+/* 卡片底部:「盒号-盒名」亮起来、格位(2-2)弱化(用户 2026-12-25:「声986-盒6 4-6」里
+   【盒6】应该更亮,【4-6】不亮)。先看在哪一盒、再看格。 */
+.pt-foot .loc-hot { color: var(--fg); font-weight: 600; }
+.pt-foot .loc-dim { color: var(--fg-dim); }
+/* 捕捉时间仍恢复成稍亮一档:原来的 dim 灰在缩略网格里几乎看不见。 */
+.pt-foot .pt-time { color: var(--fg); opacity: .82; }
 
 /* ---- 表格视图 ----
    列宽自适应内容(table-layout:auto):每列按本列最长内容自动撑开,随每页数据动态重算,

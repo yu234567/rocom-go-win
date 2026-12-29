@@ -1,6 +1,6 @@
 import React from 'react'
 import { IconPackage, IconGlobe, IconHourglass } from './svg'
-import { locKind, locTag } from '../utils/format'
+import { locKind, locTag, boxSlotLabel } from '../utils/format'
 
 // LocTag 渲染「位置图标 + 位置文案」,是位置信息在 UI 上的唯一权威显示形式。
 //
@@ -13,8 +13,25 @@ import { locKind, locTag } from '../utils/format'
 // size 默认 12:位置标签都挤在卡片底部/表格副行里,比正文小两号。
 const ICONS = { box: IconPackage, world: IconGlobe, pending: IconHourglass }
 
-export default function LocTag({ pet, size = 12, className = 'pt-loc' }) {
+export default function LocTag({ pet, size = 12, className = 'pt-loc', highlightSlot = false }) {
   const Icon = ICONS[locKind(pet)] || IconHourglass
+  // highlightSlot:把「盒号-盒名」高亮、格位(2-2)弱化(宠物卡片底部用)。
+  // 用户 2026-12-25:「声986-盒6 4-6」里【盒6】应该更亮,【4-6】不亮 ——
+  // 先看在哪一盒、再看格,故拆成两段:段前(盒)用正文色、段后(格)用弱化色。
+  if (highlightSlot && pet?.box) {
+    const slot = boxSlotLabel(pet.box)
+    const full = locTag(pet)
+    const prefix = full.endsWith(' ' + slot) ? full.slice(0, full.length - slot.length) : ''
+    if (slot && prefix) {
+      return (
+        <span className={className} title={full}>
+          <Icon size={size} className="loc-ic" />
+          <span className="loc-hot">{prefix}</span>
+          <span className="loc-dim">{slot}</span>
+        </span>
+      )
+    }
+  }
   return (
     <span className={className} title={locTag(pet)}>
       <Icon size={size} className="loc-ic" />

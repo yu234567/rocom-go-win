@@ -195,6 +195,35 @@
 ```
 按阶段升序。无链时返回 `[]`。
 
+### `GET /api/pet-book` ✅
+```json
+{
+  "pets": [{
+    "base": 3818, "name": "小剪影", "book": 489, "stage": 1, "evo": 0,
+    "form": "", "head": "HeadIcon/3818.webp",
+    "portraitSmall": "Pet256/JL_img_Gho_JianYY1_001_Res.webp",
+    "collected": true, "catches": 2, "glasses": 1,
+    "infertile": false, "boss": false,
+    "owned": [{ "gid": 1002, "name": "小水", "level": 1, "voice": 0 }]
+  }],
+  "total": 856, "collected": 123
+}
+```
+
+全部形态（含进化链各阶、地区/特殊形态），按图鉴号相关顺序下发，前端按 `book` 排。字段说明：
+
+- `base` / `name` / `book`：形态 id、名、图鉴编号。
+- `stage`：进化阶段（1 起）；前端「+ 添加自定义规则卡片」靠它判「只列一阶」。
+- `evo`：进化链分组 id（0 = 单形态）。
+- `form`：地区/特殊形态名（如「海神球形态」），普通形态为空。
+- `head` / `portraitSmall`：**普通形态**的头像与全身立绘（`shiny=false`），与仓库里有没有异色个体无关；卡片立绘取 `portraitSmall`。
+- `collected`：是否已收集（图鉴捕捉次数 / 炫彩记录 / 当前拥有，三者并集）。
+- `catches`：图鉴成功捕捉次数；`glasses`：该形态已收集的炫彩变体数。
+- `infertile`：蛋组「未发现」（不能孵化/配种）；`boss`：野外首领形态。前端图鉴选择器据此过滤。
+- `owned`：该形态在本账号宠物库里的个体（仅已收集时非空）。
+
+`catches` / `glasses` / `infertile` / `boss` / `form` / `owned` 为 `omitempty`：取零值时不出现，以 Go 源码（`api_handbook.go` 的 `petBookEntry`）为完备清单。
+
 ---
 
 ## 事件

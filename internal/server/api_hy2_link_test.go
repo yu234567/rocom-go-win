@@ -53,13 +53,15 @@ func linkPort(t *testing.T, realAddr string) int {
 	return n
 }
 
-func TestHy2LinkRequiresAdmin(t *testing.T) {
+// TestHy2LinkNoAuthRequired 无密码后:链接接口不再需要令牌,未登录也放行。
+// 响应仍含明文密码,但接口只监听 127.0.0.1、本机自用,风险由监听地址承担。
+func TestHy2LinkNoAuthRequired(t *testing.T) {
 	s, _ := newConfigTestServer(t)
 	startHy2(t, s, `{"hy2":{"addr":"127.0.0.1:0","pass":"p1"}}`)
 	s.adminToken = "" // 退回未登录
 	rr := s.doLink(t, "?host=1.2.3.4")
-	if rr.Code != http.StatusUnauthorized {
-		t.Errorf("未登录应 401,得到 %d(%s 里可能有明文密码)", rr.Code, rr.Body.String())
+	if rr.Code == http.StatusUnauthorized {
+		t.Errorf("无密码后不应 401,得到 %d", rr.Code)
 	}
 }
 

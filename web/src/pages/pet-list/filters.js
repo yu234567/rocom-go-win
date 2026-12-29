@@ -34,7 +34,19 @@ function catchAfterTs(range) {
 export function withCatch(f) {
   const { catchRange, ...rest } = f
   const ts = catchAfterTs(catchRange)
-  return ts > 0 ? { ...rest, catchAfter: ts } : rest
+  // 多字段排序:filter.sorts 是 [{sort,order}] 数组 → 拼成 "sort:order,sort:order" 字符串
+  // (后端 parseFilter 的 sorts 参数)。给了 sorts 就用 sorts(优先于单一 sort/order)。
+  let out = ts > 0 ? { ...rest, catchAfter: ts } : rest
+  if (Array.isArray(f.sorts) && f.sorts.length > 0) {
+    out = {
+      ...out,
+      sorts: f.sorts.map((s) => s.sort + (s.order ? ':' + s.order : '')).join(','),
+    }
+  } else if ('sorts' in out) {
+    const { sorts, ...r2 } = out
+    out = r2
+  }
+  return out
 }
 
 // 列表视图(陈列 / 表格)。

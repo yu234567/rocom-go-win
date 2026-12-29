@@ -10,6 +10,7 @@ import (
 	"github.com/zxsos/rocom-go/internal/pet"
 	"github.com/zxsos/rocom-go/internal/scene"
 	"github.com/zxsos/rocom-go/internal/server"
+	"github.com/zxsos/rocom-go/internal/store"
 )
 
 // ---- 实时地图的野生宠物图层(见 docs/data.md 3.5)----
@@ -108,6 +109,9 @@ func (p *Pipeline) keepPreciousWilds(conn, acc string, now time.Time) {
 	ts.all = map[uint64]*wildPet{}
 	cs.wildsDirtyAt = time.Time{}
 	p.pushWilds(conn, acc, now)
+	// 奇遇透视同样当场作废:龙棋士只存在于它出现的那个场景。
+	p.resetDragon(conn, cs.res)
+	p.pushDragon(conn, now)
 }
 
 // isPreciousWild 判断一只野生标记是否属于「值得留着找」的稀有:异色/炫彩/±100 满声。
@@ -180,10 +184,29 @@ func (p *Pipeline) wildKinds(a scene.NpcActor) []string {
 func (p *Pipeline) resetWilds(conn, acc string, res int32, now time.Time) {
 	cs := p.conn(conn)
 	cs.wilds = newWildTracker(res)
+	// 重启/重连后恢复该场景里之前记录过的稀有标记(作为「最后所见」灰点)。
+	if p.st != nil && acc != "" {
+		for _, r := range p.st.WildRareList(acc, cs.worldOwner, res) {
+			seen := time.Unix(r.SeenAt, 0)
+			if now.Sub(seen) > wildStaleTTL {
+				continue
+			}
+			w := &wildPet{
+				actorID: r.ActorID, cfgID: r.CfgID, lv: r.Lv, height: r.Height, weight: r.Weight,
+				voice: r.Voice, mutation: r.Mutation, glassType: r.GlassType, glassValue: r.GlassValue,
+				pos: scene.Position{X: r.X, Y: r.Y, Z: r.Z}, seenAt: seen, left: true,
+			}
+			cs.wilds.pets[r.ActorID] = w
+		}
+	}
 	// 换场景/传送必须**立即**广播(标记要当场清屏,不能等合并窗口),
 	// 顺带把待发的变更一并消费掉 —— 否则紧接着还会再补发一次,白多一份全量。
 	cs.wildsDirtyAt = time.Time{}
 	p.pushWilds(conn, acc, now)
+	// 奇遇透视同样当场作废:龙棋士只存在于它出现的那个场景(与野生标记同一时机,
+	// 放在这里才能覆盖「换场景」与「跨场景传送」两条路径)。
+	p.resetDragon(conn, res)
+	p.pushDragon(conn, now)
 }
 
 // observeWilds 收下一个实体快照/AOI 通知里的野生宠物:匹配的进入即跟踪,离开转为「最后所见」。
@@ -236,6 +259,9 @@ func (p *Pipeline) observeWilds(conn, acc string, body []byte, now time.Time, sn
 		}
 		if old, ok := bucket[a.ActorID]; ok { // 重新进入 AOI:复活标记
 			old.pos, old.seenAt, old.left = a.Pos, now, false
+			if rare {
+				p.saveRareWild(acc, cs.worldOwner, ts.res, old)
+			}
 			changed = true
 			continue
 		}
@@ -244,6 +270,9 @@ func (p *Pipeline) observeWilds(conn, acc string, body []byte, now time.Time, sn
 			height: a.Height, weight: a.Weight, voice: a.Voice,
 			mutation: a.Mutation, glassType: a.GlassType, glassValue: a.GlassValue,
 			pos: a.Pos, seenAt: now,
+		}
+		if rare {
+			p.saveRareWild(acc, cs.worldOwner, ts.res, bucket[a.ActorID])
 		}
 		changed = true
 	}
@@ -268,6 +297,7 @@ func (p *Pipeline) observeWilds(conn, acc string, body []byte, now time.Time, sn
 		delete(cs.wildSeen, id)
 		if _, ok := ts.pets[id]; ok {
 			delete(ts.pets, id)
+			p.deleteRareWild(acc, cs.worldOwner, ts.res, id)
 			changed = true
 		}
 		if _, ok := ts.all[id]; ok {
@@ -296,6 +326,7 @@ func (p *Pipeline) onBattleFinish(conn, acc string, body []byte, now time.Time) 
 	for _, id := range scene.ParseBattleGoneNpcs(body) {
 		if _, ok := cs.wilds.pets[id]; ok {
 			delete(cs.wilds.pets, id)
+			p.deleteRareWild(acc, cs.worldOwner, cs.wilds.res, id)
 			changed = true
 		}
 		if _, ok := cs.wilds.all[id]; ok {
@@ -489,4 +520,69 @@ func (p *Pipeline) pushWilds(conn, acc string, now time.Time) {
 	payload := server.WildPayload{Account: acc, SceneResID: ts.res, Pets: marks, AllPets: allMarks}
 	p.srv.SetLastWildPets(acc, &payload)
 	p.srv.Hub().Broadcast("wildpets", acc, payload)
+}
+
+// saveRareWild 把一只稀有野生宠写入数据库(重启/重连后恢复用)。
+func (p *Pipeline) saveRareWild(acc, owner string, res int32, w *wildPet) {
+	if p.st == nil || acc == "" || w == nil {
+		return
+	}
+	_ = p.st.SaveWildRare(acc, owner, res, store.WildRare{
+		ActorID: w.actorID, CfgID: w.cfgID, Lv: w.lv, Height: w.height, Weight: w.weight,
+		Voice: w.voice, Mutation: w.mutation, GlassType: w.glassType, GlassValue: w.glassValue,
+		X: w.pos.X, Y: w.pos.Y, Z: w.pos.Z, SeenAt: w.seenAt.Unix(),
+	})
+}
+
+func (p *Pipeline) deleteRareWild(acc, owner string, res int32, id uint64) {
+	if p.st == nil || acc == "" {
+		return
+	}
+	_ = p.st.DeleteWildRare(acc, owner, res, id)
+}
+
+// ClearWilds 请求清空某账号的野生宠标记(HTTP 侧调用)。
+//
+// ⚠️ 这里只**投递请求**:真正的清理必须在 Run 的 select 循环里做(见
+// clearWildsLocked)—— conns/connAccount/wilds 这些 map 由 Run 单线程独占,
+// 从 HTTP goroutine 直接改会 data race。
+func (p *Pipeline) ClearWilds(acc string) {
+	if acc == "" || p.clearWildsReq == nil {
+		return
+	}
+	select {
+	case p.clearWildsReq <- acc:
+	default: // 队列满(极少):丢掉这次请求,别阻塞 HTTP
+	}
+}
+
+// clearWildsLocked 在 Run 循环内真正执行清空:内存 tracker 整份清掉 + 库里
+// 该账号的稀有记录删掉,然后推一条空列表让页面立刻清屏。
+//
+// 与 resetWilds 的区别:那是换场景自动作废,这是用户主动要清 —— 两者都要清
+// tracker 和库,否则下一次 AOI 通知/重连会把刚清掉的灰点又推回来。
+func (p *Pipeline) clearWildsLocked(acc string) {
+	if acc == "" {
+		return
+	}
+	cleared := 0
+	for conn, a := range p.connAccount {
+		if a != acc {
+			continue
+		}
+		cs := p.conns[conn]
+		if cs == nil || cs.wilds == nil {
+			continue
+		}
+		cleared += len(cs.wilds.pets)
+		cs.wilds = newWildTracker(cs.res)
+		cs.wildsDirtyAt = time.Time{} // 别让待发的补发再把旧列表推一遍
+		p.pushWilds(conn, acc, time.Now())
+	}
+	// 库里的持久记录也要删:重连/换场景重建 tracker 时从库里恢复灰点,
+	// 不清库的话清理完一重连又全回来了。
+	if p.st != nil {
+		_ = p.st.ClearWildRare(acc)
+	}
+	log.Printf("已清理野生宠标记:账号 %s,清掉 %d 个", acc, cleared)
 }

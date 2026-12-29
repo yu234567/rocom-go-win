@@ -29,7 +29,7 @@ const STAT_NAMES = ['生命', '物攻', '魔攻', '物防', '魔防', '速度']
 // 三态:0=未选 1=半选 2=全选
 const NONE = 0, PART = 1, ALL = 2
 
-export default function NatureMatrix({ matrix, nature, natureIn, onChange }) {
+export default function NatureMatrix({ matrix, nature, natureIn, onChange, noMatrix = false }) {
   const [open, setOpen] = useState(false)
 
   // 选中集合:优先用多选(natureIn),单格选择时前端只给 nature
@@ -115,13 +115,16 @@ export default function NatureMatrix({ matrix, nature, natureIn, onChange }) {
         })}
       </div>
 
-      {/* 折叠开关:默认收起,避免筛选面板被 264px 高的方阵撑到无法扫视 */}
-      <button type="button" className="natmat-toggle" onClick={() => setOpen((v) => !v)}>
-        {expanded ? '收起方阵' : '展开方阵'}
-        <span className={'natmat-caret' + (expanded ? ' up' : '')}><IconChevronDown size={12} /></span>
-      </button>
+      {/* 折叠开关:默认收起,避免筛选面板被 264px 高的方阵撑到无法扫视。
+          自定义展示页的「性格」筛选不要方阵(用户 2026-12-25:图2红框去除) → noMatrix。 */}
+      {!noMatrix && (
+        <button type="button" className="natmat-toggle" onClick={() => setOpen((v) => !v)}>
+          {expanded ? '收起方阵' : '展开方阵'}
+          <span className={'natmat-caret' + (expanded ? ' up' : '')}><IconChevronDown size={12} /></span>
+        </button>
+      )}
 
-      {expanded && (
+      {!noMatrix && expanded && (
         <div className="natmat-grid" role="grid">
           {/* (0,0) 角落:对角分割的增益/减益徽标 —— 两轴的图例。
               放在这里而不是画在图外,是因为它就是坐标系的原点,

@@ -1,0 +1,466 @@
+/* 自定义展示页(pages/showcase/CustomShowcase.jsx)。
+   两栏:左筛选面板(复用 .filters) / 右结果区 + 展示卡。
+   中间那列「点一下加入」已删 —— 筛选结果并入展示区上方。 */
+
+/* —— 本页配色:全部由**全站主题令牌**派生,自身不设色板 ——
+   最初颜色写死(#2a2724/#f2ede6/rgba(255,255,255,…)),亮色主题下与页面打架;
+   后来改成 4 套主题各抄一份色板,结果 handbook-dark 漏抄又打了一次架。
+   根治:--cs-* 只在此定义一次,值一律引用/混合 var(--bg-1)/--fg/--gold/… ,
+   主题系统加减主题,本页自动跟随,无需再抄(css 里 var 引用是惰性求值,
+   主题块改的是 --fg 本身,这里派生的值随之改变)。 */
+.cs-showcase-root {
+  /* 面:卡底完全走全站令牌,不掺金 —— 上版 8% 金在暗底上泛黄(用户反馈「偏黄」)。
+     与页面其它面板(panel.css: var(--bg-1)/--line)同一色系,自然融入。 */
+  --cs-card-bg: linear-gradient(180deg,
+    color-mix(in srgb, var(--bg-1) 86%, var(--bg-3)),
+    var(--bg-1));                                    /* 展示卡底:比页面底再深/亮一档 */
+  --cs-panel-bg: linear-gradient(180deg, var(--bg-2), var(--bg-1));
+  --cs-pop-bg: var(--bg-1);                          /* 浮层/下拉底 */
+  /* 字:纯用主题字色,不掺金。 */
+  --cs-ink: var(--fg);
+  --cs-ink-soft: var(--fg-dim);
+  /* 弱底/描边阶:以 --fg 为基色做 alpha 混合 —— 暗主题下自动变亮白、亮主题自动变黑,
+     不必再分主题手写 rgba(255,…)/rgba(0,…) 两套(这正是之前漏 handbook-dark 的根源)。 */
+  --cs-fill-1: color-mix(in srgb, var(--fg) 3%, transparent);
+  --cs-fill-2: color-mix(in srgb, var(--fg) 4%, transparent);
+  --cs-fill-3: color-mix(in srgb, var(--fg) 5%, transparent);
+  --cs-fill-4: color-mix(in srgb, var(--fg) 8%, transparent);
+  --cs-fill-5: color-mix(in srgb, var(--fg) 11%, transparent);
+  --cs-fill-6: color-mix(in srgb, var(--fg) 16%, transparent);
+  --cs-line-1: color-mix(in srgb, var(--fg) 8%, transparent);
+  --cs-line-2: color-mix(in srgb, var(--fg) 10%, transparent);
+  --cs-line-3: color-mix(in srgb, var(--fg) 12%, transparent);
+  --cs-line-4: color-mix(in srgb, var(--fg) 14%, transparent);
+  --cs-line-5: color-mix(in srgb, var(--fg) 16%, transparent);
+  --cs-line-6: color-mix(in srgb, var(--fg) 18%, transparent);
+  --cs-line-7: color-mix(in srgb, var(--fg) 20%, transparent);
+  --cs-line-8: color-mix(in srgb, var(--fg) 28%, transparent);
+  --cs-line-9: color-mix(in srgb, var(--fg) 32%, transparent);
+  --cs-line-10: color-mix(in srgb, var(--fg) 50%, transparent);
+  --cs-dim-ink: var(--fg-dim);
+  --cs-dim-ink2: color-mix(in srgb, var(--fg) 55%, transparent);
+  /* 金:选中/点亮,直接用全站 --gold(四主题都有定义)。 */
+  --cs-gold: var(--gold);
+  --cs-gold-soft: color-mix(in srgb, var(--gold) 14%, transparent);
+  --cs-gold-soft2: color-mix(in srgb, var(--gold) 20%, transparent);
+  --cs-ink-on-gold: var(--fg);
+  /* 影/遮罩:走全站 --shadow 系与纯黑,黑色遮罩在亮主题也成立(浮层压暗)。 */
+  --cs-shadow-card: var(--shadow);
+  --cs-shadow-panel: var(--shadow-sm);
+  --cs-shadow-pop: var(--shadow);
+  --cs-shadow-pop2: var(--shadow-sm);
+  --cs-mask: rgba(0, 0, 0, .45);
+  --cs-x-bg: rgba(0, 0, 0, .35);
+  --cs-x-bg-hover: rgba(0, 0, 0, .6);
+}
+
+/* 布局:顶部一条**跨栏搜索条**(用户:搜索应该顶层的),下面左筛选 / 右展示。 */
+.cs2-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 12px 16px; align-items: start;
+}
+.cs2-topbar {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: 10px;
+  /* 吸顶:滚到卡片列表最底也要看到搜索框与「添加自定义规则卡片」按钮。
+     用 sticky 盖在内容上(普通流式,不占额外高度)。 */
+  /* ⚠️ top 必须让开全局顶栏(.topbar 是 sticky top:0、高 61px、z-index 80):
+     写 top:0 会被它盖住(实测滚动后 cs2-topbar 的 y=11 被 topbar 底 61 挡住)。 */
+  position: sticky; top: 61px; z-index: 40;
+  padding: 8px 0;
+  background: var(--bg);
+}
+/* 搜索框别太长:限宽 360px,剩余空间给按钮。 */
+.cs2-topbar .cs2-search { flex: 0 1 360px; min-width: 160px; width: 360px; }
+/* 计数别被挤成两行 */
+.cs2-topbar .muted { white-space: nowrap; flex: 0 0 auto; }
+/* 「添加自定义规则卡片」按钮 */
+.cs2-topbar .cs2-add-rule { margin-left: auto; white-space: nowrap; }
+@media (max-width: 1100px) {
+  .cs2-layout { grid-template-columns: 1fr; }
+}
+
+/* —— 结果区(在展示区上方) —— */
+.cs2-result-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cs2-grid {
+  display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  max-height: 320px; overflow-y: auto; padding-right: 4px;
+}
+.cs2-pick {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 4px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line-soft); background: var(--bg-2); color: inherit; font: inherit;
+  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.cs2-pick:hover { border-color: var(--accent); transform: translateY(-1px); }
+.cs2-pick-img { width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; }
+.cs2-pick-img img { width: 100%; height: 100%; object-fit: contain; }
+.cs2-pick-name {
+  font-size: 12px; color: var(--fg); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cs2-pick-sub { font-size: 10px; color: var(--fg-dim); }
+
+/* —— 展示卡区 —— */
+.cs2-cards { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.cs2-cards-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cs2-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 16px; font-weight: 700; color: var(--fg); }
+.cs2-empty {
+  padding: 40px 16px; text-align: center; border: 1px dashed var(--line);
+  border-radius: var(--radius-lg);
+}
+.cs2-card-list {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+
+/* 单张展示卡 */
+.cs-card {
+  position: relative;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 16px; border-radius: 20px;
+  background: var(--cs-card-bg);
+  border: 1px solid var(--cs-line-1);
+  box-shadow: var(--cs-shadow-card);
+}
+.cs-card-x {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  width: 26px; height: 26px; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--cs-x-bg); color: var(--cs-ink); display: flex; align-items: center; justify-content: center;
+}
+.cs-card-x:hover { background: var(--cs-x-bg-hover); }
+/* 长按拖拽换位的反馈:被拖卡淡化 + 目标卡整张高亮(用户:要高亮,不要横杠) */
+.cs-card.cs-dragging { opacity: .55; outline: 2px dashed var(--accent); }
+.cs-card.cs-drag-over {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(76, 141, 255, .35), var(--cs-shadow-card);
+}
+
+/* 模块一:系别图标(左上角)在上,精灵大图居中在下(图2 的顺序)。 */
+.cs-mod1 {
+  display: flex; flex-direction: column; gap: 8px;
+  align-items: stretch; min-height: 170px;
+}
+.cs-portrait { display: flex; align-items: center; justify-content: center; min-height: 150px; }
+.cs-portrait-btn {
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; padding: 0; cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.cs-portrait-btn:hover { transform: scale(1.12); }
+.cs-portrait img { max-width: 100%; max-height: 200px; object-fit: contain; }
+.cs-portrait-ph {
+  width: 120px; height: 120px; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px dashed var(--cs-line-7); color: var(--cs-dim-ink2); font-size: 13px;
+}
+/* 系别并排(横向),多个系别不挤压(用户 2026-12-25:多属性被竖着挤在一起,位置不对)。
+   min-height 固定一行高:没属性/单属性/双属性三种卡顶部对齐,立绘不会上下参差。 */
+.cs-types { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; align-self: flex-start; min-height: 26px; align-items: center; }
+.cs-type {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 9px; border-radius: 999px;
+  background: var(--cs-fill-4); color: var(--cs-ink); font-size: 12px;
+}
+.cs-type img { width: 14px; height: 14px; object-fit: contain; }
+/* 系别 chip:主系(第一个)大于副系(第二个)(用户 2026-12-25:主属性和副属性依旧大小相同)。 */
+.cs-type-main { padding: 5px 11px; font-size: 13px; }
+.cs-type-main img { width: 15px; height: 15px; }
+.cs-type-sub { padding: 3px 8px; font-size: 11px; }
+.cs-type-sub img { width: 12px; height: 12px; }
+/* 点亮/灰态:跟立绘同一套 .cs-dim/.cs-lit(用户 2026-12-25:属性依旧亮 —— 未获得的卡
+   属性要跟着变灰)。 */
+.cs-card .cs-type.cs-dim { filter: grayscale(1) brightness(.55); opacity: .55; }
+.cs-card .cs-type.cs-lit { filter: none; opacity: 1; }
+
+/* 模块二:奖牌区(已选的直接显示 + 「+ 添加奖牌」展开选择) */
+.cs-mod2 { display: flex; flex-direction: column; gap: 12px; }
+.cs-medal-box {
+  display: flex; align-items: center; justify-content: center; gap: 16px;
+  min-height: 76px; padding: 10px; border-radius: 14px;
+  background: var(--cs-fill-3); border: 1px solid var(--cs-fill-4);
+  /* 「+」绝对定位到右侧:否则它占一份 flex 空间,奖牌整体偏左不居中(用户反馈)。 */
+  position: relative;
+  /* 按设计稿:奖牌盒与性格行**同宽**(左右边线对齐,约卡宽 88%),都居中。 */
+  width: 88%; margin: 0 auto;
+}
+.cs-medal { display: inline-flex; align-items: center; justify-content: center; }
+.cs-medal img { width: 56px; height: 56px; object-fit: contain; }
+.cs-medal span { color: var(--cs-ink); font-size: 14px; }
+.cs-medal-clickable { cursor: pointer; }
+.cs-medal-clickable:hover { opacity: .7; }
+.cs-placeholder { color: var(--cs-dim-ink); font-size: 12px; }
+.cs-medal-add {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border-radius: 999px; cursor: pointer;
+  background: var(--cs-fill-4); border: 1px dashed var(--cs-line-9); color: var(--cs-ink);
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  /* 平时不显示:鼠标移到奖牌盒上才浮出来(用户要求,避免卡片上多两个乱入的图标) */
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-out);
+}
+.cs-medal-box:hover .cs-medal-add,
+.cs-medal-add:focus-visible { opacity: 1; }
+.cs-medal-add:hover { background: var(--cs-fill-6); }
+.cs-medal-pop { display: flex; flex-wrap: wrap; gap: 6px; }
+.cs-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--cs-fill-6); background: transparent; color: var(--cs-dim-ink2);
+  font: inherit; font-size: 12px;
+}
+.cs-chip img { width: 14px; height: 14px; object-fit: contain; }
+.cs-chip.on { border-color: var(--accent); color: #fff; background: rgba(76, 141, 255, .25); }
+
+/* 模块三:性格按维度分组(每组一行:维度图标 + 5 个性格名)。
+   该精灵实际性格那一组/那个名字高亮(on),其它组灰。 */
+.cs-mod3 { display: flex; flex-direction: column; gap: 4px; }
+.cs-nat-group {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px; border-radius: 10px;
+  background: var(--cs-fill-1);
+  color: var(--cs-dim-ink);
+}
+.cs-nat-group.on { background: var(--cs-gold-soft); color: var(--cs-ink-on-gold); }
+.cs-nat-group-ic { display: inline-flex; width: 18px; height: 18px; flex: 0 0 auto; }
+.cs-nat-group-ic img { width: 100%; height: 100%; object-fit: contain; }
+.cs-nat-group-txt { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.cs-nat-name {
+  white-space: nowrap; background: none; border: 0; padding: 2px 4px; margin: -2px -4px;
+  border-radius: 6px; color: inherit; font: inherit; cursor: pointer;
+}
+.cs-nat-name:hover { background: var(--cs-fill-5); color: #fff; }
+.cs-nat-name.on { color: var(--cs-gold); font-weight: 700; }
+
+/* 性格类别选择(点开「选择性格」先列六类):3 列 × 2 行网格,
+   整齐铺满不留右侧空白(用户:间距不对,右边一大块留白)。 */
+.cs-nat-cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cs-nat-cat {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border-radius: 10px; cursor: pointer;
+  background: var(--cs-fill-3); border: 1px solid var(--cs-fill-4);
+  color: var(--cs-ink); font: inherit; font-size: 13px;
+}
+.cs-nat-cat:hover { border-color: var(--accent); }
+.cs-nat-cat.on { border-color: var(--accent); background: rgba(76, 141, 255, .18); }
+.cs-nat-cat .cs-nat-group-ic { width: 16px; height: 16px; }
+
+/* 选了类别后卡上那一行:维度图标 + 5 个性格名(图2) */
+.cs-nat-line {
+  /* 内容「图标 + 5 个名字」包成一个组整体居中(用户:包起来再居中不就对齐了)。 */
+  display: flex; align-items: center; justify-content: center;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--cs-fill-3); border: 1px solid var(--cs-fill-4);
+  font-size: 14px; color: var(--cs-ink);
+  width: 88%; margin: 0 auto;
+}
+.cs-nat-line-in {
+  display: flex; align-items: center; gap: 10px;
+}
+.cs-nat-line-ic {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; flex: 0 0 auto;
+  background: none; border: 0; cursor: pointer;
+}
+.cs-nat-line-ic img { width: 100%; height: 100%; object-fit: contain; }
+
+/* 图一效果(严格按截图):空状态竖向三件 ——
+   ① 细线大圆环(内大加号)  ② 「添加奖牌」大按钮  ③ 「选择性格」窄按钮。
+   圆环是独立可点的(点了也能开奖牌选择);大按钮带圆角描边、字大。 */
+.cs-ring-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; padding: 4px 0; background: none; border: 0; cursor: pointer;
+  color: var(--cs-ink-soft);
+}
+.cs-ring {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 104px; height: 104px; border-radius: 50%;
+  border: 1.5px solid var(--cs-line-8);
+}
+.cs-ring svg { display: block; }
+.cs-ring-btn:hover .cs-ring { border-color: var(--cs-line-10); }
+
+.cs-big-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; padding: 12px 10px; border-radius: 14px; cursor: pointer;
+  background: var(--cs-fill-2); border: 1px solid var(--cs-line-5);
+  color: var(--cs-ink); font: inherit;
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+.cs-big-btn:hover { border-color: var(--accent); background: var(--cs-line-1); }
+.cs-big-btn.open { border-color: var(--accent); }
+.cs-big-btn-txt { font-size: 17px; font-weight: 500; letter-spacing: 2px; }
+/* 「选择性格」:比「添加奖牌」更窄(约 60%),字也小一号 */
+.cs-big-btn-sm { width: 62%; margin: 0 auto; padding: 8px 10px; border-radius: 12px; }
+.cs-big-btn-sm .cs-big-btn-txt { font-size: 14px; letter-spacing: 1px; }
+
+
+/* 挑选面板(点「添加精灵」展开):筛选结果网格,点一下即加入并收起。 */
+.cs-picker-panel {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; border-radius: 14px;
+  background: var(--cs-fill-2); border: 1px solid var(--cs-fill-4);
+}
+.cs-picker-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 图鉴选择器的「普通形态 / 异色」分区 tab(用户 2026-12-25)。
+   .on = 当前分区。 */
+.cs-book-tabs { display: inline-flex; gap: 4px; }
+.cs-book-tab {
+  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--line-soft); background: var(--bg-2); color: var(--fg-dim);
+  font-size: 12px; cursor: pointer;
+}
+.cs-book-tab:hover { border-color: var(--accent); }
+.cs-book-tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.cs-picker-head .input { flex: 1 1 160px; min-width: 120px; }
+
+/* 「+ 添加精灵」按钮条(在卡片列表上方) */
+.cs2-picker-bar { display: flex; align-items: center; gap: 8px; }
+
+/* 空卡上的禁用按钮(还没选精灵,「添加奖牌」「选择性格」先不可用) */
+.cs-big-btn:disabled { opacity: .45; cursor: not-allowed; }
+.cs-big-btn:disabled:hover { border-color: var(--cs-line-5); background: var(--cs-fill-2); }
+
+/* 精灵挑选下拉气泡(浮层,不撑高页面):遮罩 + 居中气泡。
+   卡片多了时也不会被挤到下面(用户:不能一直往下翻才能找到)。 */
+.cs-picker-mask {
+  /* 必须高于 --z-shell(80,顶栏):否则浮层被顶栏压住(实测被盖掉一半) */
+  position: fixed; inset: 0; z-index: 120;
+  background: var(--cs-mask);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 80px;
+}
+.cs-picker-pop {
+  width: min(860px, 92vw); max-height: min(70vh, 620px);
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: 16px;
+  background: var(--cs-pop-bg); border: 1px solid var(--cs-line-4);
+  box-shadow: var(--cs-shadow-pop);
+  overflow: hidden;
+}
+.cs-picker-pop .cs2-grid { max-height: none; overflow-y: auto; }
+
+/* 挑选器浮层里的搜索框 */
+.cs-picker-search { flex: 1 1 200px; min-width: 160px; }
+
+/* 挑选器排序下拉(按获得时间等)。
+   ⚠️ 根 div 不能再套一层 padding+border+background —— 里面 button.dropdown-trigger 自带宽高
+   边框,双层框(用户 2026-12-25:「添加时间↓」「排序」没必要套多一个框)。只改文字大小。 */
+.cs-picker-sort { font-size: 12px; }
+.cs-picker-sort > .dropdown-trigger { padding: 5px 9px; border-radius: 8px; font-size: 12px; }
+/* 挑选器里正在按某个性格筛选时的小标签 */
+.cs-picker-nature {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 8px; border-radius: 999px; font-size: 12px;
+  background: var(--cs-gold-soft2); color: var(--cs-gold);
+}
+.cs-picker-nature button {
+  background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; line-height: 1;
+}
+
+/* 小浮层(奖牌 / 性格选择):比精灵挑选窄 */
+.cs-picker-pop-sm { width: min(420px, 92vw); max-height: min(70vh, 520px); overflow-y: auto; }
+.cs-picker-pop-sm .cs-medal-pop { padding: 4px 2px; }
+
+/* 卡片内的**下拉框**(奖牌 / 性格):挂在按钮下方,宽度跟按钮一致。
+   用户:别用居中弹层,要像筛选面板那种下拉 —— 鼠标就在按钮附近。 */
+.cs-drop { position: relative; }
+.cs-drop-btn { position: relative; }
+.cs-drop-menu {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 6px);
+  padding: 8px; border-radius: 12px;
+  background: var(--cs-pop-bg); border: 1px solid var(--cs-line-4);
+  box-shadow: var(--cs-shadow-pop2);
+  max-height: 300px; overflow-y: auto;
+}
+.cs-drop-menu-nature { left: 50%; right: auto; transform: translateX(-50%); width: max-content; min-width: 100%; }
+/* 四枚奖牌排成一行并整体居中(用户:一个组的奖牌显示不居中) */
+.cs-drop-menu .cs-medal-pop {
+  display: flex; flex-wrap: nowrap; justify-content: center; gap: 6px; white-space: nowrap;
+}
+.cs-drop-menu:has(.cs-medal-pop) {
+  left: 50%; right: auto; transform: translateX(-50%);
+  width: max-content; min-width: 100%;
+}
+
+/* —— 卡片「点亮」状态(用户:卡片默认灰,检测到已有精灵 → 亮) ——
+   .cs-dim = 没命中(灰);.cs-lit = 命中(亮)。用 filter + opacity 做统一效果。 */
+.cs-card .cs-portrait img.cs-dim { filter: grayscale(1) brightness(.55); opacity: .55; }
+.cs-card .cs-portrait img.cs-lit { filter: none; opacity: 1; }
+.cs-card .cs-medal.cs-dim { filter: grayscale(1) brightness(.55); opacity: .5; }
+.cs-card .cs-medal.cs-lit { filter: none; opacity: 1; }
+.cs-card .cs-nat-name.cs-dim { color: var(--cs-line-9); }
+.cs-card .cs-nat-name.cs-lit { color: var(--cs-gold); }
+.cs-card .cs-nat-name.on.cs-lit { color: var(--cs-gold); font-weight: 700; }
+
+/* —— 自定义展示:预设分区功能区(大婉/大粗/小婉/小粗) + 收集看板 —— */
+.cs-zone-bar {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 14px; margin-bottom: 14px; border-radius: 16px;
+  background: var(--cs-panel-bg);
+  border: 1px solid var(--cs-fill-4);
+  box-shadow: var(--cs-shadow-panel);
+}
+.cs-zone-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.cs-zone-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 6px; border-radius: 12px; cursor: pointer;
+  background: var(--cs-fill-3); border: 1px solid var(--cs-fill-5);
+  color: var(--fg); font: inherit; transition: all var(--dur-fast) var(--ease-out);
+}
+.cs-zone-btn:hover { border-color: var(--accent); background: rgba(76, 141, 255, .14); }
+.cs-zone-btn.on {
+  border-color: var(--accent); background: rgba(76, 141, 255, .26);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 14px rgba(76, 141, 255, .35);
+}
+.cs-zone-label { font-size: 14px; font-weight: 700; }
+/* 分区按钮的「文案」换成两枚奖牌图标(大块头 + 婉转声 等,用户 2026-12-25)。 */
+.cs-zone-label-ic { display: inline-flex; align-items: center; gap: 4px; }
+.cs-zone-medal-ic { width: 22px; height: 22px; object-fit: contain; }
+.cs-zone-num { font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.cs-zone-btn.on .cs-zone-num { color: #fff; }
+.cs-zone-total { opacity: .55; }
+.cs-zone-progress {
+  display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-dim);
+}
+.cs-zone-track {
+  flex: 1; height: 8px; border-radius: 999px; overflow: hidden;
+  background: var(--cs-fill-4);
+}
+.cs-zone-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #4c8dff, #47e5bc);
+  transition: width .3s var(--ease-out);
+}
+/* 分区卡片:奖牌/性格锁定不可点(由分区固定),只保留展示态 */
+.cs-card-locked .cs-medal { cursor: default; }
+.cs-card-locked .cs-medal-box { margin-top: 6px; }
+
+/* 05 一键添加多组别精灵卡牌(用户 2026-12-25:从左侧筛选栏拎出来放右侧红框处) */
+.cs-batch-add {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; margin-bottom: 14px; border-radius: 16px;
+  background: var(--cs-panel-bg);
+  border: 1px solid var(--cs-fill-4);
+  box-shadow: var(--cs-shadow-panel);
+}
+.cs-batch-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cs-batch-head b { font-size: 14px; }
+/* 右侧按钮组:清空 / 一键添加 / 折叠按钮。整组 margin-left:auto 贴最右;
+   折叠按钮在组的最后 → 折叠/展开两态位置一致(用户 2026-12-25)。 */
+.cs-batch-right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+/* 折叠时:只留标题行(省地方)。
+   ⚠️ 折叠前后 padding 必须一致 —— 之前 collapsed 把上下 padding 从 12 改 8,
+   标题行按钮垂直位置会跳 4px(用户 2026-12-25:「展开和收起点击后像素有偏移」)。 */
+.cs-batch-add.collapsed .cs-batch-head .muted { display: none; }
+/* 折叠按钮固定最小宽:文字「展开 ▾ / 收起 ▴」宽度微差会让右侧按钮组左右抖。 */
+.cs-batch-fold { min-width: 78px; justify-content: center; }
+.cs-batch-row { display: flex; align-items: flex-start; gap: 8px; }
+.cs-batch-lb { flex: none; width: 32px; padding-top: 4px; font-size: 12px; color: var(--fg-dim); }
+.cs-batch-row .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 「点性格 → 本页结果视图」:PetCard 列表 + 返回 */
+.cs-result-page { display: flex; flex-direction: column; gap: 12px; }
+.cs-result-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cs-result-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--fg); }

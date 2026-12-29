@@ -172,6 +172,6 @@ func (e *Engine) RunLive(iface string, skipSelf bool) error {
 
 	src := gopacket.NewPacketSource(handle, handle.LinkType())
 	src.NoCopy = true
-	e.process(src)
+	e.process(src, handle.LinkType())
 	return nil
 }

@@ -56,6 +56,7 @@ type DB struct {
 	eggGroup     map[uint32]EggGroup    // 蛋组id(1-15) -> 社区名/描述
 	npcPets      map[uint32]uint32      // 野生宠 NPC_CONF id -> petbase_id(取名称/头像,见 3.5)
 	npcBosses    map[uint32]bool        // 野外首领的 NPC_CONF id(throwing_interact_type=4,见 3.8)
+	bossPetBases map[uint32]struct{}    // 首领形态的 petbase_id(由 npcBosses ∩ npcPets 反查,见 IsBossPetBase)
 	// 炫彩外观(见 GlassDesc):隐藏炫彩名 / 普通炫彩的粒子名与配色名。
 	glassNames     map[string]string
 	glassColors    map[string]string
@@ -147,6 +148,8 @@ func Load() (*DB, error) {
 			S  uint32   `json:"s"`
 			E  uint32   `json:"e"`
 			Eg []uint32 `json:"eg"`
+			// UT 系别(skill_dam_type 枚举值列表,1~2 个;来自 PETBASE_CONF.unit_type)。
+			UT []uint32 `json:"ut"`
 			HL uint32   `json:"hl"`
 			HH uint32   `json:"hh"`
 			WL uint32   `json:"wl"`
@@ -223,6 +226,7 @@ func Load() (*DB, error) {
 		}
 		petbase[uint32(id)] = PetBaseInfo{
 			Name: v.N, Book: v.B, Form: v.F, Stage: v.S, Evo: v.E, EggGroups: v.Eg,
+			UnitType:  v.UT,
 			HeightLow: v.HL, HeightHigh: v.HH, WeightLow: v.WL, WeightHigh: v.WH,
 		}
 		// 只收录有图鉴号的形态 —— 与 PetForms 同口径,见上方 petNames 的说明。
@@ -248,6 +252,13 @@ func Load() (*DB, error) {
 	npcBosses := make(map[uint32]bool, len(raw.NpcBosses))
 	for _, id := range raw.NpcBosses {
 		npcBosses[id] = true
+	}
+	// 首领形态:反查 npcBosses ∩ npcPets(npcs→petbase)。见 IsBossPetBase。
+	bossPetBases := make(map[uint32]struct{})
+	for npcID := range npcBosses {
+		if base, ok := npcPets[npcID]; ok {
+			bossPetBases[base] = struct{}{}
+		}
 	}
 	eggGroup := make(map[uint32]EggGroup, len(raw.EggGroup))
 	for k, v := range raw.EggGroup {
@@ -481,6 +492,7 @@ func Load() (*DB, error) {
 		eggGroup:        eggGroup,
 		npcPets:         npcPets,
 		npcBosses:       npcBosses,
+		bossPetBases:    bossPetBases,
 		glassNames:      raw.GlassNames,
 		glassColors:     raw.GlassColors,
 		glassParticles:  raw.GlassParticles,

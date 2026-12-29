@@ -17,7 +17,7 @@ import Dropdown from '../../components/Dropdown'
 //   外观 → 资质 → 体型声音 → 来源
 // 原先 13 组平铺,扫视时每一组都要读标题才知道是不是自己要找的那项;
 // 分块后可以先定位到块、再在块内找,且块与块之间有明确的语义边界。
-export default function FilterPanel({ filter, options, total, collapsed, onClose, set, toggleType, toggleEggGroup, reset, children }) {
+export default function FilterPanel({ filter, options, total, collapsed, onClose, set, toggleType, toggleEggGroup, reset, children, onlyTypeEgg = false, compactCustom = false, afterFields = null }) {
   const icons = useContext(IconsContext)
   // 已选条件计数:分组级 + 全局(见 filters.js 的 countPicked)。
   const { look: nLook, gift: nGift, body: nBody, from: nFrom, total: picked } = countPicked(filter)
@@ -54,6 +54,48 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
           </button>
         </div>
 
+        {onlyTypeEgg ? (
+          <>
+            {/* 仅「系别 + 蛋组」两组:四个预设分区(大婉/大粗/小婉/小粗)视图下用 ——
+                分区卡是形态,只按这两个维度筛;其它筛选(外观的变异/性别、资质、体型声音、
+                来源)对形态卡无意义,还让用户要向下拖很久才找到这两个(用户 2026-12-25)。 */}
+            <fieldset className="filter-sec">
+              <legend><span className="fl-idx">01</span>系别</legend>
+              <div className="filter-group">
+                <div className="chips">
+                  {ALL_TYPES.map((t) => (
+                    <span key={t} className={'chip' + ((filter.types || []).includes(t) ? ' on' : '')} onClick={() => toggleType(t)}>
+                      <InlineIcon src={icons.type && icons.type[t]} className="chip-ic" alt="" />{t}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </fieldset>
+            <fieldset className="filter-sec">
+              <legend><span className="fl-idx">02</span>蛋组</legend>
+              <div className="filter-group">
+                <div className="chips">
+                  {ALL_EGG_GROUPS.map(({ value, label }) => (
+                    <span
+                      key={value}
+                      className={'chip chip-egg' + ((filter.eggGroups || []).includes(value) ? ' on' : '')}
+                      onClick={() => toggleEggGroup(value)}
+                    >{label}</span>
+                  ))}
+                </div>
+                {exactEgg.length ? (
+                  <div className="filter-exact">
+                    <span className="fe-k">蛋组完全相同</span>
+                    <span className="fe-v">{exactEgg.map(eggGroupLabel).join(' / ')}</span>
+                    <button className="fe-clear" onClick={() => set({ eggGroupsExact: [] })}>清除</button>
+                  </div>
+                ) : null}
+              </div>
+            </fieldset>
+          </>
+        ) : null}
+
+        {!onlyTypeEgg && (<>
         <fieldset className="filter-sec">
           <legend>
             <span className="fl-idx">01</span>外观
@@ -76,20 +118,24 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
               <Toggle checked={filter.colorful === '1'} onChange={(v) => set({ colorful: v ? '1' : '' })}>炫彩</Toggle>
             </div>
           </div>
-          <div className="filter-group">
-            <label>性别</label>
-            <div className="toggles">
-              {['', '♂', '♀'].map((v) => (
-                <Radio
-                  key={v || 'all'} name="gender"
-                  checked={(filter.gender || '') === v}
-                  onChange={() => set({ gender: v })}
-                >
-                  {v ? <Gender g={v} /> : '全部'}
-                </Radio>
-              ))}
+          {/* 自定义展示页的筛选精简(用户 2026-12-25):01 外观 只留 系别+变异,去掉性别。
+              「我的精灵」页(compactCustom=false)不受影响,仍有性别。 */}
+          {!compactCustom && (
+            <div className="filter-group">
+              <label>性别</label>
+              <div className="toggles">
+                {['', '♂', '♀'].map((v) => (
+                  <Radio
+                    key={v || 'all'} name="gender"
+                    checked={(filter.gender || '') === v}
+                    onChange={() => set({ gender: v })}
+                  >
+                    {v ? <Gender g={v} /> : '全部'}
+                  </Radio>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </fieldset>
 
         <fieldset className="filter-sec">
@@ -105,9 +151,13 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
             nature={filter.nature}
             natureIn={filter.natureIn}
             onChange={set}
+            noMatrix={compactCustom}
           />
-          <Select label="天分" opts={options.talentRank} value={filter.talentRank} onChange={(v) => set({ talentRank: v })} />
-          <Select label="特长" opts={options.speciality} value={filter.speciality} onChange={(v) => set({ speciality: v })} />
+          {/* 自定义展示页的筛选精简(用户 2026-12-25):02 资质 只留 性格,去掉天分/特长。 */}
+          {!compactCustom && (<>
+            <Select label="天分" opts={options.talentRank} value={filter.talentRank} onChange={(v) => set({ talentRank: v })} />
+            <Select label="特长" opts={options.speciality} value={filter.speciality} onChange={(v) => set({ speciality: v })} />
+          </>)}
         </fieldset>
 
         <fieldset className="filter-sec">
@@ -115,7 +165,10 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
             <span className="fl-idx">03</span>体型 · 声音
             {nBody > 0 && <i className="fl-n">{nBody}</i>}
           </legend>
-          <Select label="奖牌" opts={options.medal} value={filter.medal} onChange={(v) => set({ medal: v })} />
+          {/* 自定义展示页去掉「奖牌」下拉(用户 2026-12-25:去除奖牌),奖牌特征保留。 */}
+          {!compactCustom && (
+            <Select label="奖牌" opts={options.medal} value={filter.medal} onChange={(v) => set({ medal: v })} />
+          )}
           <div className="filter-group">
             <label>奖牌特征</label>
             <div className="toggles">
@@ -135,15 +188,18 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
             <span className="fl-idx">04</span>来源
             {nFrom > 0 && <i className="fl-n">{nFrom}</i>}
           </legend>
-          <Select label="宠物盒" opts={options.box} value={filter.box} onChange={(v) => set({ box: v })} />
-          <div className="filter-group">
-            <label>捕捉时间</label>
-            <Dropdown
-              value={filter.catchRange || ''}
-              options={CATCH_RANGES.map(([v, lbl]) => ({ value: v, label: lbl }))}
-              onChange={(v) => set({ catchRange: v })}
-            />
-          </div>
+          {/* 自定义展示页去掉「宠物盒」「捕捉时间」(用户 2026-12-25),只留蛋组。 */}
+          {!compactCustom && (<>
+            <Select label="宠物盒" opts={options.box} value={filter.box} onChange={(v) => set({ box: v })} />
+            <div className="filter-group">
+              <label>捕捉时间</label>
+              <Dropdown
+                value={filter.catchRange || ''}
+                options={CATCH_RANGES.map(([v, lbl]) => ({ value: v, label: lbl }))}
+                onChange={(v) => set({ catchRange: v })}
+              />
+            </div>
+          </>)}
           {/* 蛋组改 chip 多选(与系别同款控件):一只宠物最多两个蛋组,选多个的意图
               是「这几组里有哪些」,下拉单选每次只能看一组,对比时要来回切。
               选项是 {value,label}:显示名走 label(官方名「未发现」在界面上读作「无蛋组」),
@@ -172,6 +228,10 @@ export default function FilterPanel({ filter, options, total, collapsed, onClose
             <div className="filter-hint">可多选，多选=拥有其中任一组即命中（一只宠物最多两个蛋组）</div>
           </div>
         </fieldset>
+        </>)}
+
+        {/* 04 之后的自定义附加块(如自定义展示页的 05 一键添加多组别精灵卡牌)。 */}
+        {afterFields}
 
         {/* 抽屉底部操作条(仅移动端显示):重置 + 查看结果并关闭 */}
         <div className="filters-foot">

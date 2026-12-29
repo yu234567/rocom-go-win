@@ -115,6 +115,68 @@ type WildPayload struct {
 }
 
 // WildMark 是一只稀有野生宠的标记。
+// DragonPet 是一只被「龙龙骰奇遇透视」出来的精灵。
+//
+// 字段全部来自场景实体实体里实打实下发的 npc_base:**不含性格** ——
+// npc_base.nature(13) 对全场野生宠恒为占位常量 30(踏实),不是真实性格
+// (见 docs/data.md 3.5「两个坑」)。
+type DragonPet struct {
+	ID        string  `json:"id"`   // actor_id;uint64 超出 JS 安全整数,用字符串
+	Name      string  `json:"n"`    // 形态名(表里查不到时为空)
+	Img       string  `json:"img,omitempty"`
+	CfgID     int32   `json:"cfgId"`
+	Lv        int32   `json:"lv"`
+	Height    int32   `json:"height"` // ÷100 米
+	Weight    int32   `json:"weight"` // ÷1000 千克
+	// 身高/体重百分位(0~100,保留 4 位小数):与宠物列表同一口径(pet.SizePercentile)。
+	// 战斗单位带 base_conf_id,可查该形态的身高/体重区间反算;区间缺失时留空(前端不显示)。
+	HeightPct *float64 `json:"heightPct,omitempty"`
+	WeightPct *float64 `json:"weightPct,omitempty"`
+	// Gender 是性别符号(♂/♀),战斗 PetData 的 gender(8) 直接给出;0/未知时留空。
+	Gender    string  `json:"gender,omitempty"`
+	Voice     int32   `json:"voice"`  // -100~100
+	Mutation  int32   `json:"mutation"`
+	GlassType int32   `json:"glassType"`
+	Glass     string  `json:"glass,omitempty"`
+	Shiny     bool    `json:"shiny"`
+	Polluted  bool    `json:"polluted"`
+	U         float64 `json:"u"`
+	V         float64 `json:"v"`
+	X         int32   `json:"x"`
+	Y         int32   `json:"y"`
+	Stale     bool    `json:"stale"`
+
+	// 性格:仅**可信时**才填。普通野生宠 npc_base.nature 恒为占位常量 30(踏实),
+	// 那时这三个字段留空(前端据此不显示)。奇遇里若出现非占位值,就是真性格。
+	Nature       string `json:"nature,omitempty"`
+	NatureEffect string `json:"natureEffect,omitempty"` // 形如「物攻+ 魔攻-」
+	// SizeTags 是按百分位自动命中的体型/嗓音奖牌(大块头/小不点/婉转声/粗嗓门)。
+	// 与宠物列表的 SizeMedals 同一口径(见 pet.FillSizeMedals);奇遇透视里放在
+	// 性格那一行后面显示。
+	SizeTags []string `json:"sizeTags,omitempty"`
+}
+
+// DragonPayload 是奇遇透视的整份推送(与 wildpets 一样:成员变化时推全量)。
+type DragonPayload struct {
+	Account    string      `json:"account"`
+	SceneResID int32       `json:"sceneResId"`
+	Active     bool        `json:"active"` // 当前场景里是否发现了龙棋士
+	Pets       []DragonPet `json:"pets"`
+	// Chess 是当前场景发现的龙棋士清单:名字(Name,红龙骑士/金龙骑士)与坐标。
+	// 名字就是区分红/金的凭据(游戏里两只建模颜色不同、名字不同)。
+	Chess []DragonChess `json:"chess,omitempty"`
+}
+
+// DragonChess 是一个龙棋士实体(名字区分红/金;坐标用于地图定位)。
+type DragonChess struct {
+	ID   string  `json:"id"`   // actor_id
+	Name string  `json:"name"` // 实体名(红龙骑士/金龙骑士,来自 base.name)
+	X    int32   `json:"x"`
+	Y    int32   `json:"y"`
+	U    float64 `json:"u"`
+	V    float64 `json:"v"`
+}
+
 type WildMark struct {
 	ID     string   `json:"id"`            // actor_id;uint64 超出 JS 安全整数,用字符串
 	Name   string   `json:"n"`             // 形态名(珀尔鼬…);表里查不到时为空

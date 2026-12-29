@@ -11,7 +11,14 @@ import json
 import pathlib
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+# 仓库根:从脚本位置向上找含 internal/server/testdata/contract 的目录。
+# 脚本曾位于仓库根的 scripts/(ROOT=parent.parent 即可),现放在 rocom-go-parse/scripts/,
+# 故按实际存在的 golden 目录定位,而不是写死层级。
+_p = pathlib.Path(__file__).resolve()
+ROOT = next(
+    (p for p in [*_p.parents, _p] if (p / "internal/server/testdata/contract").is_dir()),
+    _p.parent.parent,
+)
 GOLDEN = ROOT / "internal/server/testdata/contract"
 OUT = ROOT / "docs/api/fields.json"
 
@@ -31,6 +38,7 @@ ENDPOINTS = {
     "name-options": ("GET /api/name-options", "全量特长名"),
     "medals": ("GET /api/medals", "全部奖牌(不随账号)"),
     "evolution": ("GET /api/evolution", "某 petbase 的进化链"),
+    "pet-book": ("GET /api/pet-book", "精灵图鉴(全部形态+是否已收集)"),
     "eggs": ("GET /api/eggs", "背包精灵蛋"),
     # 培育线:响应里一半是**算出来的**(每条线的 suggest / backcross / reach)。这几块的字段名
     # 只写在 pet.Suggestion / pet.Backcross / pet.VoiceReach 上,改错了 go 编译与别的接口

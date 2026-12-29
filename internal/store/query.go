@@ -61,8 +61,17 @@ type Filter struct {
 	LevelMax       int
 	Sort           string
 	Order          string
+	// Sorts 多字段排序(优先级从高到低),如 [{Sort:"level",Order:"desc"},{Sort:"gid",Order:"asc"}]。
+	// 非空时**优先于 Sort/Order**(老的单一 sort 仍兼容)。
+	Sorts []SortSpec
 	Page           int
 	PageSize       int
+}
+
+// SortSpec 是一条排序规则(字段 + 方向)。
+type SortSpec struct {
+	Sort  string
+	Order string
 }
 
 var sortColumns = map[string]string{
@@ -233,23 +242,35 @@ const boxPosExpr = `COALESCE(` +
 	`(SELECT 1000+box_id*100+slot FROM pet_box WHERE pet_box.gid=pets.gid AND pet_box.account=pets.account),999999)`
 
 // buildOrder 构造 ORDER BY 表达式(含 gid 兜底,保证稳定顺序)。
+// 支持多字段:Sorts 非空时按它逐条拼(先写的优先级高),否则退回单一 Sort/Order。
 func buildOrder(f Filter) string {
-	dir := "ASC"
-	if strings.EqualFold(f.Order, "desc") {
-		dir = "DESC"
+	orderExpr := func(sort, order string) string {
+		dir := "ASC"
+		if strings.EqualFold(order, "desc") {
+			dir = "DESC"
+		}
+		if sort == "boxpos" {
+			return boxPosExpr + " " + dir
+		}
+		col := sortColumns[sort]
+		if col == "" {
+			col = "gid"
+		}
+		// 百分位列可空(缺形态范围),用 `col IS NULL` 前置把 NULL 无论升降都排到末尾。
+		if strings.HasSuffix(col, "_pct") {
+			return col + " IS NULL, " + col + " " + dir
+		}
+		return col + " " + dir
 	}
-	if f.Sort == "boxpos" {
-		return boxPosExpr + " " + dir + ", gid"
+	if len(f.Sorts) > 0 {
+		parts := make([]string, 0, len(f.Sorts)+1)
+		for _, s := range f.Sorts {
+			parts = append(parts, orderExpr(s.Sort, s.Order))
+		}
+		parts = append(parts, "gid") // 兜底
+		return strings.Join(parts, ", ")
 	}
-	col := sortColumns[f.Sort]
-	if col == "" {
-		col = "gid"
-	}
-	// 百分位列可空(缺形态范围),用 `col IS NULL` 前置把 NULL 无论升降都排到末尾。
-	if strings.HasSuffix(col, "_pct") {
-		return col + " IS NULL, " + col + " " + dir + ", gid"
-	}
-	return col + " " + dir + ", gid"
+	return orderExpr(f.Sort, f.Order) + ", gid"
 }
 
 func clampPageSize(n int) int {
@@ -336,6 +357,12 @@ func (sc *Scoped) ListPets(f Filter) (pets []*pet.Pet, total int, err error) {
 		return nil, 0, err
 	}
 	sc.attachLocations(pets)
+	// 体型/嗓音自动奖牌(大块头/婉转声等)是现算的、不落库:data JSON 里存的是
+	// 入库那一刻的判定,形态范围或判定窗口更新后会过时。与 FillSizePercentile 同理
+	// 按当前 gamedata 重算一遍(见 pet.FillSizeMedals)。
+	for _, p := range pets {
+		pet.FillSizeMedals(sc.gd, p)
+	}
 	return pets, total, nil
 }
 
@@ -401,6 +428,53 @@ func (sc *Scoped) attachLocations(pets []*pet.Pet) {
 }
 
 // CountPets 返回本账号宠物总数。
+// PetBookOwned 是精灵图鉴里「已收集个体」的精简投影(见 ListPetsForBook)。
+type PetBookOwned struct {
+	Gid      uint32
+	Base     uint32
+	Name     string
+	Level    int32
+	Nature   string
+	Voice    int32
+	WeightKg float64
+	HeightM  float64
+}
+
+// ListPetsForBook 返回本账号全部宠物(不分页),供精灵图鉴按形态归组展示「已收集个体」。
+//
+// 与 ListPets 的区别:不分页、不带筛选 —— 图鉴要的是「这个形态我有哪些只」,
+// 一次全量取回在内存里归组比逐形态查库省得多(账号宠物量级几百到几千)。
+func (sc *Scoped) ListPetsForBook() []PetBookOwned {
+	rows, err := sc.rdb.Query(
+		`SELECT gid,name,species,level,nature,voice,weight,height,base_conf_id
+FROM pets WHERE account=? ORDER BY base_conf_id,gid`, sc.account)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []PetBookOwned
+	for rows.Next() {
+		var (
+			gid, level, voice, weight, height int64
+			name, species, nature             string
+			base                              uint32
+		)
+		if rows.Scan(&gid, &name, &species, &level, &nature, &voice, &weight, &height, &base) != nil {
+			continue
+		}
+		display := name
+		if display == "" {
+			display = species
+		}
+		out = append(out, PetBookOwned{
+			Gid: uint32(gid), Name: display, Level: int32(level), Nature: nature,
+			Voice: int32(voice), WeightKg: float64(weight) / 1000, HeightM: float64(height) / 100,
+			Base: base,
+		})
+	}
+	return out
+}
+
 func (sc *Scoped) CountPets() (int, error) {
 	var n int
 	err := sc.rdb.QueryRow("SELECT COUNT(*) FROM pets WHERE account=?", sc.account).Scan(&n)

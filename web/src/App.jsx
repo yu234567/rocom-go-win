@@ -8,6 +8,8 @@ import { usePrivacy } from './hooks/usePrivacy'
 import { useAccounts } from './hooks/useAccounts'
 import { TopNav, BottomNav } from './components/NavBar'
 import AccountSelect from './components/AccountSelect'
+import PcapExportBtn from './components/PcapExportBtn'
+import UploadCloudBtn from './components/UploadCloudBtn'
 import { PinDialog } from './components/PinDialog'
 import { IconSun, IconMoon, IconMonitor, IconBook, IconBookNight, IconExpand, IconCompress } from './components/svg'
 import MapEngineProvider from './pages/map/MapEngineProvider'
@@ -160,6 +162,14 @@ export default function App() {
                 title={themeTitle}>
                 <span className="topbar-theme-icon">{themeIcon}</span>
               </button>
+              {/* 一键返回顶部(用户 2026-12-25:图中红框加一键返回顶部的按钮) */}
+              <button type="button" className="topbar-fs topbar-backtop"
+                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                title="回到顶部">
+                <span className="topbar-fs-text">↑ 顶部</span>
+              </button>
+              <PcapExportBtn />
+              <UploadCloudBtn />
               {accounts.length > 0 && (
                 <AccountSelect
                   accounts={accounts}

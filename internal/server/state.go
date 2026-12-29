@@ -94,6 +94,13 @@ const acctCacheTTL = 5 * time.Second
 // resolve 返回请求指向的账号;库空且无活跃账号时返回空串。
 func (a *acctResolver) resolve(r *http.Request) string {
 	if v := r.URL.Query().Get("account"); v != "" {
+		// 带 ?account= 的请求**顺带刷新缓存**:前端切换账号后,后续那些
+		// 「没带 account」的请求(SSE 重建/某些调用)会继续命中 5s 缓存里的
+		// 旧账号,导致新账号的推送被过滤、旧账号的反而进来(串号体验)。
+		// 把显式指定的账号写进缓存,后续缺省请求就会跟上新账号。
+		a.mu.Lock()
+		a.val, a.time = v, time.Now()
+		a.mu.Unlock()
 		return v
 	}
 	// 快路径:5s 内复用缓存结果,避免并发请求重复推导
@@ -136,6 +143,7 @@ type snapshotStore struct {
 	flowerMu sync.Mutex
 	trialMu  sync.Mutex
 	gatherMu sync.Mutex
+	dragonMu sync.Mutex
 
 	pos    map[string]*PositionPayload // 账号 -> 最近一次位置
 	wild   map[string]*WildPayload     // 账号 -> 最近一次野生宠物标记
@@ -143,6 +151,7 @@ type snapshotStore struct {
 	flower map[string]*FlowerPayload   // 账号 -> 最近一次花种 BOSS 分组
 	trial  map[string]*TrialPayload    // 账号 -> 最近一次草系试炼状态
 	gather map[string]*GatherPayload   // 账号 -> 最近一次实时采集物
+	dragon map[string]*DragonPayload   // 账号 -> 最近一次龙龙骰奇遇透视
 }
 
 func newSnapshotStore() *snapshotStore {
@@ -153,6 +162,7 @@ func newSnapshotStore() *snapshotStore {
 		flower: map[string]*FlowerPayload{},
 		trial:  map[string]*TrialPayload{},
 		gather: map[string]*GatherPayload{},
+		dragon: map[string]*DragonPayload{},
 	}
 }
 
@@ -172,6 +182,18 @@ func (sn *snapshotStore) getPos(acc string) *PositionPayload {
 	return sn.pos[acc]
 }
 
+// anyInBattle 报告任一账号是否在战斗中(供 exe 小窗判「要不要显示」)。
+func (sn *snapshotStore) anyInBattle() bool {
+	sn.posMu.Lock()
+	defer sn.posMu.Unlock()
+	for _, p := range sn.pos {
+		if p != nil && p.InBattle {
+			return true
+		}
+	}
+	return false
+}
+
 func (sn *snapshotStore) setWild(acc string, v *WildPayload) {
 	if acc == "" || v == nil {
 		return
@@ -185,6 +207,46 @@ func (sn *snapshotStore) getWild(acc string) *WildPayload {
 	sn.wildMu.Lock()
 	defer sn.wildMu.Unlock()
 	return sn.wild[acc]
+}
+
+// clearWild 清空某账号的野生宠标记快照(用户主动「一键清理」时调用)。
+// 只删缓存,不动 tracker —— tracker 由管线回调里清(见 SetClearWildsHook)。
+func (sn *snapshotStore) clearWild(acc string) {
+	sn.wildMu.Lock()
+	defer sn.wildMu.Unlock()
+	if cur, ok := sn.wild[acc]; ok {
+		cur.Pets = []WildMark{}
+		cur.AllPets = []WildAllMark{}
+		sn.wild[acc] = cur
+	}
+}
+
+func (sn *snapshotStore) setDragon(acc string, v *DragonPayload) {
+	if acc == "" || v == nil {
+		return
+	}
+	sn.dragonMu.Lock()
+	sn.dragon[acc] = v
+	sn.dragonMu.Unlock()
+}
+
+func (sn *snapshotStore) getDragon(acc string) *DragonPayload {
+	sn.dragonMu.Lock()
+	defer sn.dragonMu.Unlock()
+	return sn.dragon[acc]
+}
+
+// dragonSnapshot 返回任一账号中「Active 的那份」奇遇透视;没有 Active 的返回 nil。
+// 供 exe 的独立小窗轮询(它没有账号上下文,只知道要看奇遇)。
+func (sn *snapshotStore) dragonSnapshot() *DragonPayload {
+	sn.dragonMu.Lock()
+	defer sn.dragonMu.Unlock()
+	for _, d := range sn.dragon {
+		if d != nil && d.Active {
+			return d
+		}
+	}
+	return nil
 }
 
 func (sn *snapshotStore) setHome(acc string, v *HomePayload) {

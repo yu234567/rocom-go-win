@@ -98,3 +98,13 @@ export function maskEmail(email) {
   if (local.length <= 2) return local[0] + '*'.repeat(local.length - 1) + s.slice(i)
   return local.slice(0, 2) + '*'.repeat(local.length - 3) + local.slice(-1) + s.slice(i)
 }
+// boxSlotLabel 只取「排-格」那一段(盒子位置的后半),供卡片底部做**局部高亮**。
+//
+// 卡片底部原先整段「9-盒9 2-2」同色,玩家一眼扫不到真正要找的格子坐标。
+// 这里把排/格单独拿出来,由调用方只给这一段上正文色,盒号与盒名保持弱化。
+export function boxSlotLabel(box) {
+  if (!box) return ''
+  const row = Math.floor(box.slot / 6) + 1
+  const col = (box.slot % 6) + 1
+  return `${row}-${col}`
+}

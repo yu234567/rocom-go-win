@@ -150,6 +150,13 @@
       "natureId": 0,
       "partnerMark": "",
       "shiny": false,
+      "sizeMedals": [
+        {
+          "icon": "medal/img_MedalIcon_Mini.webp",
+          "id": 1002,
+          "name": "小不点"
+        }
+      ],
       "spAttack": {
         "nature": 0,
         "talentLv": 0,

@@ -11,6 +11,10 @@ const NO_POIS = { kinds: [], pois: [], zones: [] }
 export const GATHER_KIND = 'gather'
 // POI 采集物候选点图标的尺寸存储键(与「实时采集物」那套分开)。
 const POI_GATHER_PX_KEY = 'map.poiGatherPx'
+// 已采集点位的不透明度(0~100,默认 50 对应原来的 opacity .5)。用户可调 ——
+// 有的底图花纹深,50% 淡到看不清,有人反而想要更淡。
+const COLLECTED_OPACITY_KEY = 'map.collectedOpacity'
+const COLLECTED_OPACITY_DEFAULT = 50
 
 // —— POI 图层(炼金釜/魔力之源/守护地/眠枭庇护所/眠枭之星/不咕钟零件)——
 // 点位与图标由后端按场景下发(GET /api/pois,u/v 已按底图投影,同玩家位置那套),前端只管开关与摆放。
@@ -190,6 +194,29 @@ export function usePois(account, res, pickedGathers) {
       return next
     })
 
+  // hiddenGatherKinds:被取消勾选的采集物**品种名**集合 —— 交给「实时采集物」层
+  // (useMapEngine 套 useMemo)按 g.n 过滤,让勾选状态同时管两层:候选点(gather:<品种>)
+  // 与此刻刷着的实体(N=品种名)。
+  //
+  // ⚠️ 判据必须是「用户主动管理过这组勾选」:gather: 品种后端默认 On=false,
+  // 用户从没点过勾选组时 poiOn 里一个 gather: 都没有 —— 那是「没配置」而不是
+  // 「全部隐藏」,若照单全收会把实时层清空。故:poiOn 里存在至少一个 gather: 项
+  // 才认为用户管过,此时未勾的品种进隐藏集;一个都没有时返回空集(不过滤,全显示)。
+  const hiddenGatherKinds = useMemo(() => {
+    const out = new Set()
+    let managed = false
+    for (const k of poi.kinds) {
+      if (!k.k.startsWith('gather:')) continue
+      if (poiOn.has(k.k)) managed = true
+    }
+    if (!managed) return out
+    for (const k of poi.kinds) {
+      if (!k.k.startsWith('gather:')) continue
+      if (!poiOn.has(k.k)) out.add(k.k.slice('gather:'.length))
+    }
+    return out
+  }, [poi, poiOn])
+
   // 采集物候选点(gather:)的图标尺寸(px)。与「实时采集物」那套分开调:
   // 候选点数量大(3685)、常需要压小些避免糊屏,而实时那几个要看得清。
   const [gatherPx, setGatherPx] = useState(() => {
@@ -204,9 +231,25 @@ export function usePois(account, res, pickedGathers) {
   const growGatherPx = () => setGatherPx((v) => Math.min(64, v + 2))
   const shrinkGatherPx = () => setGatherPx((v) => Math.max(12, v - 2))
 
+  // 已采集点位的不透明度(百分比)。同时作用于主地图(.map-poi.collected)与
+  // 画中画(pipDraw 里 p.done 的 globalAlpha)—— 两处必须同一个值,否则同一张图
+  // 在主页和小窗里淡的程度不一样。
+  const [collectedOpacity, setCollectedOpacity] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem(COLLECTED_OPACITY_KEY) || '', 10)
+      return Number.isFinite(v) && v >= 0 && v <= 100 ? v : COLLECTED_OPACITY_DEFAULT
+    } catch { return COLLECTED_OPACITY_DEFAULT }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(COLLECTED_OPACITY_KEY, String(collectedOpacity)) } catch { /* 忽略 */ }
+  }, [collectedOpacity])
+  const growCollectedOpacity = () => setCollectedOpacity((v) => Math.min(100, v + 5))
+  const shrinkCollectedOpacity = () => setCollectedOpacity((v) => Math.max(0, v - 5))
+
   return {
     kinds, iconOf, marks, zoneStats, poiOn, togglePoi, collectOn, toggleCollect,
-    gatherOpen, toggleGatherOpen, setGatherAll,
+    gatherOpen, toggleGatherOpen, setGatherAll, hiddenGatherKinds,
     gatherPx, growGatherPx, shrinkGatherPx,
+    collectedOpacity, growCollectedOpacity, shrinkCollectedOpacity,
   }
 }

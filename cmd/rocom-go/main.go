@@ -22,7 +22,7 @@ func main() {
 	ignoreIPs := flag.String("ignore-ip", "", "额外忽略的 IP(逗号分隔;两端命中即丢包)。实时抓包已自动忽略网卡自身 IP,此项用于离线回放或多网关等场景")
 	skipSelf := flag.Bool("skip-self-ip", true, "忽略网卡自身 IP(单臂网关去重)。hy2/云代理模式下本机进程出站的游戏流量以本机 IP 为源,须设 false 才抓得到(启用 -hy2-addr 且未显式指定本项时会自动用 false)")
 	port := flag.Int("port", 8195, "游戏服务器端口")
-	addr := flag.String("addr", ":4939", "Web 服务监听地址")
+	addr := flag.String("addr", "127.0.0.1:4939", "Web 服务监听地址(默认只监听本机,防局域网/公网访问;要局域网访问传 :4939)")
 	noOpen := flag.Bool("no-open", true, "启动后不自动打开浏览器(默认不打开;需要自动打开时传 -no-open=false)")
 	noGUI := flag.Bool("nogui", false, "不开图形窗口,退回命令行模式(服务器/回放/排查时用)")
 	dbPath := flag.String("db", "rocom.db", "SQLite 数据库路径")
@@ -51,6 +51,10 @@ func main() {
 	smtpUser := flag.String("merchant-smtp-user", "", "远行商人订阅提醒的发件 QQ 邮箱地址(需开启 SMTP 并配合 -merchant-smtp-pass 授权码;空=订阅提醒不可用)")
 	smtpPass := flag.String("merchant-smtp-pass", "", "远行商人订阅提醒的发件 QQ 邮箱 SMTP 授权码(QQ 邮箱设置里生成,非登录密码;空=订阅提醒不可用)")
 	flag.Parse()
+
+	// 提权由 exe 内嵌的 manifest(requireAdministrator)在启动时由 Windows 自动完成,
+	// 无需代码干预。提权后「重连游戏」可用 SetTcpEntry 做系统级断开(不伪造包);
+	// 万一以非管理员运行,则回退到发 RST(见 gui_windows.go 的 reconnectGame)。
 
 	// -nogui 显式要求命令行模式;Windows 下默认开图形窗口。
 	if *noGUI {
@@ -96,8 +100,30 @@ func main() {
 	// 两处必须一致,否则手机会把流量送进代理、而本机不认这个端口 —— 表象同样是
 	// 「连上了却没有任何数据」,故在这里接一次而不是各自写死默认值。
 	srv.SetGamePort(*port)
+	gamePort = *port // 供 GUI「重连游戏」的 SetTcpEntry 找到游戏连接
+	// 原生悬浮窗(点击穿透):web 端可 POST /api/overlay/show 显示、推帧。
+	setupOverlay(srv)
 	eng := capture.NewEngine(*port)
 	eng.Keys = st // 会话密钥持久化:抓包服务重启后继续解密仍存活的连接
+	pcapEngine = eng // 供 GUI 窗口「导出抓包」按钮直接调用(与 Web 端 PcapControl 同一颗引擎)
+	// 运行期 pcap 导出控制(用户点「导出抓包」按钮 → 写原始 .pcap 到 exe 同目录 pcap/)。
+	srv.SetPcapControl(server.PcapControl{
+		Start:  eng.StartPcapDump,
+		Stop:   eng.StopPcapDump,
+		Status: eng.PcapDumpStatus,
+	})
+	// 开始抓包时自动断一次游戏连接:让客户端重连并把 0x1002 ACK(会话密钥)录进 pcap。
+	//
+	// ⚠️ **只用 SetTcpEntry**(操作系统内核删除连接表项,不构造、不发送任何网络包)。
+	// 失败时**不再回退到发伪造 RST** —— 用户明确要求不发任何包(防封号);
+	// 宁可提示「请手动断网/重连」,也不主动向游戏链路写数据。
+	srv.SetReconnectHook(func() (bool, string) {
+		if !reconnectElevated() {
+			return false, "需要管理员权限才能用系统级断连(SetTcpEntry);请手动断开网络或重连游戏"
+		}
+		msg, ok := breakBySetTcpEntry(uint16(*port))
+		return ok, msg
+	})
 	// 把抓包健康数据接进 server,供 GET /api/health 自检:密钥失效/网卡选错这类问题
 	// 以前只能靠用户翻日志,现在页面上一句话就能看到该怎么办。
 	srv.SetCaptureStats(func() server.CaptureStats {
@@ -302,7 +328,13 @@ func printBanner(port int, addr, dbPath, hy2Addr string, skipSelf, useTLS bool, 
 	log.Printf("==================== 抓包配置 ====================")
 	log.Printf("网卡      %s (%s)  %s", en.Name, ips, via)
 	log.Printf("模式      %s   -skip-self-ip=%v", mode, skipSelf)
-	log.Printf("端口      游戏 %d    Web %s://<本机IP>%s", port, scheme, addr)
+	// addr 是 ":4939"(监听所有网卡)时拼 <本机IP>;是显式地址(如 127.0.0.1:4939)时原样显示,
+	// 否则会拼成 "http://<本机IP>127.0.0.1:4939"(实测踩过)。
+	webShow := addr
+	if strings.HasPrefix(webShow, ":") {
+		webShow = "<本机IP>" + webShow
+	}
+	log.Printf("端口      游戏 %d    Web %s://%s", port, scheme, webShow)
 	log.Printf("数据库    %s", dbPath)
 	log.Printf("=================================================")
 }

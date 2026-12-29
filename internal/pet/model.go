@@ -3,8 +3,8 @@ package pet
 import (
 	"math"
 
-	"github.com/zxsos/rocom-go/internal/gamedata"
 	"github.com/zxsos/rocom-go-parse/pb"
+	"github.com/zxsos/rocom-go/internal/gamedata"
 )
 
 // PetBoxLoc 是宠物在仓库盒子里的位置(box_id 从 1 起,slot 盒内格位从 0 起)。
@@ -65,16 +65,17 @@ type Pet struct {
 	WeightPct *float64 `json:"weightPct,omitempty"`
 	Voice     int32    `json:"voice"` // 声音值
 
-	TalentRank      string   `json:"talentRank"` // 天分评价
-	Medal           string   `json:"medal"`      // 佩戴奖牌名
-	MedalDesc       string   `json:"medalDesc"`
-	MedalIcon       string   `json:"medalIcon,omitempty"` // 佩戴奖牌小图相对路径
-	WearMedalConfID uint32   `json:"wearMedalConfId"`
-	MedalIDs        []uint32 `json:"medalIds"`                  // 该宠物已拥有的奖牌 id(佩戴+custom+free,去重)
-	PartnerMark     string   `json:"partnerMark"`               // 标记
-	PartnerMarkIcon string   `json:"partnerMarkIcon,omitempty"` // 搭档标记图标相对路径
-	Speciality      string   `json:"speciality"`                // 特长
-	SpecialityID    uint32   `json:"specialityId"`
+	TalentRank      string      `json:"talentRank"` // 天分评价
+	Medal           string      `json:"medal"`      // 佩戴奖牌名
+	MedalDesc       string      `json:"medalDesc"`
+	MedalIcon       string      `json:"medalIcon,omitempty"` // 佩戴奖牌小图相对路径
+	WearMedalConfID uint32      `json:"wearMedalConfId"`
+	MedalIDs        []uint32    `json:"medalIds"`                  // 该宠物已拥有的奖牌 id(佩戴+custom+free,去重)
+	SizeMedals      []SizeMedal `json:"sizeMedals,omitempty"`      // 按体型/嗓音百分位自动授予的奖牌(大块头/婉转声等,可同时多枚)
+	PartnerMark     string      `json:"partnerMark"`               // 标记
+	PartnerMarkIcon string      `json:"partnerMarkIcon,omitempty"` // 搭档标记图标相对路径
+	Speciality      string      `json:"speciality"`                // 特长
+	SpecialityID    uint32      `json:"specialityId"`
 
 	CatchTime int64 `json:"catchTime"` // 捕捉时间(unix 秒)
 	Shiny     bool  `json:"shiny"`     // 异色(mutation_type bit0)
@@ -268,6 +269,44 @@ func FillPetImage(db *gamedata.DB, pets ...*Pet) {
 	}
 }
 
+// FillSizeMedals 按体型/嗓音百分位补出自动授予的奖牌(大块头/小不点/婉转声/粗嗓门)。
+//
+// 判定窗口取自 gamedata.SizeMedals(MEDAL_TASK_CONF 的自动奖牌四枚),
+// 与前端 utils/rules.js 的 DEFAULT_RANGE_RULES、后端 wildKinds 的奖牌判定三点同源:
+// 体重看 WeightPct(98~100 / 0~2),嗓音看原值(>=96 / <=-96)。
+// **一只宠物可以同时命中多枚**(如体重百分位 100 且声音 100 → 大块头+婉转声),
+// 故这里返回的是列表而不是单个名字。
+func FillSizeMedals(db *gamedata.DB, p *Pet) {
+	if p == nil {
+		return
+	}
+	p.SizeMedals = nil
+	for _, m := range db.SizeMedals() {
+		switch {
+		case m.Dim == gamedata.MedalDimWeight:
+			// 百分位缺失(形态无区间数据)时不判:与前端「值缺失不命中」一致。
+			if p.WeightPct == nil {
+				continue
+			}
+			// 与前端同精度:百分位保留 4 位后再比窗口(见 utils/rules.js 的 round4)。
+			pct := math.Round(*p.WeightPct*10000) / 10000
+			if pct < float64(m.Low) || pct > float64(m.High) {
+				continue
+			}
+		case m.Dim == gamedata.MedalDimVoice:
+			v := int32(p.Voice)
+			if v < m.Low || v > m.High {
+				continue
+			}
+		default:
+			continue
+		}
+		p.SizeMedals = append(p.SizeMedals, SizeMedal{
+			ID: m.ID, Name: m.Name, Icon: db.MedalIcon(m.ID),
+		})
+	}
+}
+
 // FillSizePercentile 按当前形态(base_conf_id)为宠物注入身高/体重取值范围及当前值百分位。
 //
 // 范围属静态参考数据,不随宠物存库,故在读取时注入(与奖牌墙同):这样历史入库的宠物无需
@@ -297,6 +336,8 @@ func FillSizePercentile(db *gamedata.DB, pets ...*Pet) {
 		p.WeightMin, p.WeightMax = float64(info.WeightLow)/1000, float64(info.WeightHigh)/1000
 		p.HeightPct = SizePercentile(p.HeightM, p.HeightMin, p.HeightMax)
 		p.WeightPct = SizePercentile(p.WeightKg, p.WeightMin, p.WeightMax)
+		// 自动奖牌(大块头/婉转声…)依赖上面的百分位,故紧跟其后补。
+		FillSizeMedals(db, p)
 	}
 }
 
@@ -336,4 +377,15 @@ func SizePercentile(cur, min, max float64) *float64 {
 	}
 	v = math.Round(v*10000) / 10000
 	return &v
+}
+
+// SizeMedal 是一枚按百分位自动判定的奖牌(与大块头/小不点/婉转声/粗嗓门同源)。
+// 与「佩戴奖牌」(Medal)是两个概念:佩戴那枚是玩家手动挂的,一次只有一枚;
+// 而体型/嗓音是**同时可以命中多枚**的判定结果 —— 用户实测「大块头+婉转声」
+// 只显示大块头,就是因为之前只取佩戴奖牌。这里按 MEDAL_TASK_CONF 的窗口逐枚判,
+// 命中的都给出去(顺序沿用配置表的 id 升序)。
+type SizeMedal struct {
+	ID   uint32 `json:"id"`
+	Name string `json:"name"`
+	Icon string `json:"icon,omitempty"` // medal/<原名>.webp(无图或未 embed 时空)
 }

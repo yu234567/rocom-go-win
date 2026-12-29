@@ -68,6 +68,22 @@ func (s *Server) parseFilter(q url.Values) store.Filter {
 	if q.Get("medalLow") == "1" {
 		f.VoiceMax = -96
 	}
+	// 多字段排序: sorts=level:desc,gid:asc (逗号分隔,每项 字段[:方向])。
+	// 给了就优先于单一 sort/order(见 store.buildOrder)。
+	if ss := q.Get("sorts"); ss != "" {
+		for _, part := range strings.Split(ss, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			it := strings.SplitN(part, ":", 2)
+			s := store.SortSpec{Sort: it[0]}
+			if len(it) == 2 {
+				s.Order = it[1]
+			}
+			f.Sorts = append(f.Sorts, s)
+		}
+	}
 	return f
 }
 

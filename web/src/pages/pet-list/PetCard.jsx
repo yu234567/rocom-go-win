@@ -21,10 +21,31 @@ import LocTag from '../../components/LocTag'
 // 三者都缺(未上线形态/缺源)时组件回退 emoji,不留空洞。
 const portrait = (p) => (p.image && (p.image.portraitSmall || p.image.bigHead || p.image.head)) || ''
 
+// petMedals 合并「自动判定的体型/嗓音奖牌」与「佩戴奖牌」。
+//
+// 后端 sizeMedals 是按百分位现算的(大块头/小不点/婉转声/粗嗓门,**可同时命中多枚**),
+// 而 medal 只是玩家手动佩戴的那一枚 —— 以前只显示后者,于是「大块头+婉转声」的宠物
+// 卡片上只剩一个名字。这里以 sizeMedals 为准,佩戴那枚若不重复也补进去,按名字去重。
+function petMedals(p) {
+  const out = []
+  const seen = new Set()
+  for (const m of p.sizeMedals || []) {
+    if (m && m.name && !seen.has(m.name)) {
+      seen.add(m.name)
+      out.push({ key: 's' + (m.id ?? m.name), name: m.name, icon: m.icon, title: m.name })
+    }
+  }
+  if (p.medal && !seen.has(p.medal)) {
+    out.push({ key: 'w' + p.medal, name: p.medal, icon: p.medalIcon, title: p.medalDesc || '佩戴奖牌' })
+  }
+  return out
+}
+
 export default function PetCard({ p, selected, itemProps }) {
   const src = portrait(p)
   const [bad, onError] = useImgFallback(src)
   const [ready, onLoad, onRef] = useImgReady(src)
+  const medals = petMedals(p)
 
   return (
     <article className={'pet-card' + (selected ? ' on' : '')} {...itemProps(p)}>
@@ -114,16 +135,20 @@ export default function PetCard({ p, selected, itemProps }) {
             显示**组名**而非组数:个数(「蛋组 2」)不含任何可用信息 ——
             玩家要的是「陆上/天空」这些组名,它们对应繁殖范围。 */}
         <div className="pt-meta">
-          {p.medal && (
-            <span className="pt-meta-i" title={p.medalDesc || '佩戴奖牌'}>
-              <InlineIcon src={p.medalIcon} className="pt-medal-ic" alt="" />{p.medal}
+          {/* 体型/嗓音奖牌可多枚(大块头+婉转声…),全部列出而不是只显示佩戴的那一枚。 */}
+          {medals.map((m) => (
+            <span key={m.key} className="pt-meta-i" title={m.title}>
+              {m.icon && <InlineIcon src={m.icon} className="pt-medal-ic" alt="" />}{m.name}
             </span>
-          )}
+          ))}
           {p.eggGroups?.length > 0 && (
             /* 名字走 eggGroupLabel:官方组名「未发现」在界面上读作「无蛋组」(见 constants.js)。
-               hover 的 desc 仍是官方原话,故「无蛋组(未发现)」正好把两个口径都摊开。 */
-            <span className="pt-meta-i muted" title={'蛋组：' + p.eggGroups.map((g) => (g.desc ? `${eggGroupLabel(g.name)}(${g.desc})` : eggGroupLabel(g.name))).join(' / ')}>
-              蛋组：{p.eggGroups.map((g) => eggGroupLabel(g.name)).join('/')}
+               hover 的 desc 仍是官方原话,故「无蛋组(未发现)」正好把两个口径都摊开。
+               不再写「蛋组：」前缀:它占掉 3 个字宽,卡片底部这一行本来就只有 190px,
+               加上奖牌后组名会被截断(实测溢出)。组名本身就是「陆上/天空」这种自解释的词,
+               hover 的 title 里仍写明是蛋组。 */
+            <span className="pt-meta-i pt-meta-egg muted" title={'蛋组：' + p.eggGroups.map((g) => (g.desc ? `${eggGroupLabel(g.name)}(${g.desc})` : eggGroupLabel(g.name))).join(' / ')}>
+              {p.eggGroups.map((g) => eggGroupLabel(g.name)).join('/')}
             </span>
           )}
         </div>
@@ -139,7 +164,7 @@ export default function PetCard({ p, selected, itemProps }) {
 
         <div className="pt-foot">
           <span className="pt-voice">声 <b className={voiceHot(p.voice)}>{p.voice}</b></span>
-          <LocTag pet={p} />
+          <LocTag pet={p} highlightSlot />
           <span className="pt-time muted">{fmtShortTime(p.catchTime)}</span>
         </div>
       </div>

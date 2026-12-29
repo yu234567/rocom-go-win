@@ -8,6 +8,11 @@ export function setCurrentAccount(a) {
   currentAccount = a || ''
   if (currentAccount) localStorage.setItem('account', currentAccount)
   else localStorage.removeItem('account')
+  // 切换账号后立刻重建 SSE:原来的连接是**绑定了旧账号**的(服务端在
+  // 连接建立时取一次 account,之后按它过滤推送)。不重建的话旧连接还会继续
+  // 推旧账号的数据(新捕获的宠物被算到旧账号),表现为串号(用户反馈)。
+  // syncStream 比较 esKey 与「当前该连的 URL」,账号变了 URL 就变 → 会自动重连。
+  if (typeof syncStream === 'function') syncStream()
 }
 
 // buildQuery 把参数对象拼成查询串并附加当前 account。
@@ -62,6 +67,19 @@ export const getPets = (params) => getJSON('/api/pets?' + buildQuery(params))
 //   {glasses:[{base,name,book,head,common:[glass_value…],hidden:[glass_value…]}]}
 // 数据来自登录包 pet_handbook(每次登录时快照更新,非实时)。
 export const getHandbookGlasses = () => getJSON('/api/handbook-glasses?' + buildQuery(), { glasses: [] })
+
+// getPetBook 返回**精灵图鉴**:名称表里全部形态 + 每只是否已收集。
+//   {pets:[{base,name,book,stage,evo,head,collected,catches,glasses}], total, collected}
+// collected 是三个来源的并集(图鉴捕捉次数 > 0 / 有炫彩记录 / 当前拥有该形态),
+// 故「抓到过又放生」的品种照样点亮(见 internal/server/api_handbook.go 的 handlePetBook)。
+export const getPetBook = () => getJSON('/api/pet-book?' + buildQuery(), { pets: [], total: 0, collected: 0 })
+
+// getDragons 返回当前账号最近一次的龙龙骰奇遇透视:
+//   {sceneResId, active, pets:[{id,n,img,cfgId,lv,height,weight,voice,mutation,
+//                                glassType,glass,shiny,polluted,u,v,x,y,stale,nature,natureEffect,sizeTags}]}
+// active=true 表示场上发现了龙棋士;pets 是护盾内可解析的全部字段。
+// nature 只在**龙棋士战斗**里可信(普通野生战斗的 nature 是占位值,不返回/留空)。
+export const getDragons = () => getJSON('/api/dragons?' + buildQuery(), { active: false, pets: [] })
 
 export async function getPet(gid) {
   const r = await fetch('/api/pets/' + gid + '?' + buildQuery())
@@ -136,6 +154,13 @@ export const getPois = (res) => getJSON('/api/pois?res=' + res, { kinds: [], poi
 //   {sceneResId, pets:[{id,n,img,kinds,u,v,lv,voice,height,weight,weightPct,mutation,glass,stale}]}
 // 之后由 SSE wildpets 增量覆盖;从未收到过任何 AOI 通知时返回 null。
 export const getWildPets = () => getJSON('/api/wildpets?' + buildQuery(), null)
+
+// clearWildPets 清空当前账号的野生宠标记(用户点侧栏「一键清理稀有精灵图标」)。
+// 后端会同时清管线内存 tracker 与 wild_rare 持久记录,并广播一条空列表清屏。
+export async function clearWildPets() {
+  const r = await fetch('/api/wildpets?' + buildQuery(), { method: 'DELETE' })
+  if (!r.ok) throw await httpError(r, '清理失败')
+}
 
 // getGathers 返回当前账号**此刻视野内**的采集物(花/草/菌/矿/果树):
 //   {sceneResId, gathers:[{id,r,n,icon,u,v,x,y,z}]}

@@ -334,8 +334,9 @@ func TestWebAddrRejectsInvalid(t *testing.T) {
 	}
 }
 
-// TestWebAddrRequiresAdmin 端点必须要求管理员:监听地址不是可公开探测的信息。
-func TestWebAddrRequiresAdmin(t *testing.T) {
+// TestWebAddrNoAuthRequired 无密码后:改监听地址的接口不再要求令牌,未登录也放行。
+// (监听地址本身敏感,但服务只绑定 127.0.0.1、本机自用,风险由监听地址承担。)
+func TestWebAddrNoAuthRequired(t *testing.T) {
 	s := newTestServer(t)
 	s.SetWebServer(NewWebServer(s.Handler(), nil))
 	for _, path := range []string{"/api/admin/web-addr", "/api/admin/web-addr/confirm", "/api/admin/web-addr/revert"} {
@@ -349,8 +350,8 @@ func TestWebAddrRequiresAdmin(t *testing.T) {
 		case "/api/admin/web-addr/revert":
 			s.handleAdminWebAddrRevert(rr, r)
 		}
-		if rr.Code != http.StatusUnauthorized {
-			t.Errorf("%s 未登录应 401,实际 %d", path, rr.Code)
+		if rr.Code == http.StatusUnauthorized {
+			t.Errorf("%s 无密码后不应 401,实际 %d", path, rr.Code)
 		}
 	}
 }
@@ -433,15 +434,10 @@ func TestWebAddrHandoff(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Token == "" {
-		t.Error("交接码确认应返回管理员令牌(新源要能接着用,而不是被踢回登录页)")
-	}
-	s.adminMu.Lock()
-	same := s.adminToken == got.Token
-	s.adminMu.Unlock()
-	if !same {
+	if got.Token != s.adminToken {
 		t.Error("返回的令牌与当前会话不一致")
 	}
+	// 无密码后令牌恒为空,且不再用于鉴权(交接确认只依赖交接码本身)。
 	// 确认的实质效果与其它路径一致:落盘 + 切换
 	f, err := envfile.Load(envPath)
 	if err != nil {

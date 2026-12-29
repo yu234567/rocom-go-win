@@ -21,6 +21,7 @@
 | `GET /api/boxes` | — | ✓ | 盒子槽位布局 |
 | `GET /api/teams` | — | ✓ | 大世界三队布局 |
 | `GET /api/evolution` | — | — | 某 `base` 的进化链（按阶段升序） |
+| `GET /api/pet-book` | — | ✓ | 精灵图鉴：全部形态 + 是否已收集（「+ 添加自定义规则卡片」的图鉴选择器数据源；见 [schemas.md](schemas.md#get-apipet-book)） |
 
 ### `GET /api/pets` 查询参数
 

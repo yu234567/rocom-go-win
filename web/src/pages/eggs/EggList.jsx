@@ -28,7 +28,7 @@ const SORTS = [
   { k: 'obtained', label: '获取时间' },
 ]
 
-// 孵蛋器格子数:游戏内固定 3 格(游戏内上限,不随等级/道具变)。
+// 孵蛋器最小格子数(兜底):实际格数以「在孵的蛋数」为准(游戏已扩到 9 格)。
 const HATCH_SLOTS = 3
 
 // 部分异色形态的蛋配置名自带「的蛋」,后端模板({0}的蛋)再拼一层就成了「XX的蛋的蛋」,
@@ -198,7 +198,9 @@ export default function EggList() {
       setBusy(false)
     }
   }
-  const slots = HATCH_SLOTS
+  // 孵蛋器格子数:游戏内已扩到 9 格（用户 2026-12-23），不再写死 3。
+  // 取「当前在孵的蛋数」与最小兜底格数的较大值,保证空格子仍画得出来。
+  const slots = Math.max(HATCH_SLOTS, incubating.length)
 
   return (
     <div className="eggs-page">

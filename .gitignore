@@ -72,3 +72,15 @@ web/mock-dist/
 # Windows 编译产物
 *.exe
 *.dll
+*.syso
+
+# 本地版本备份(每轮备份的旧文件里含已废弃的凭据/临时改动,不提交)
+/backup/
+
+# 前端调试截图/临时脚本(用完即弃)
+/web/*.png
+/web/*.mjs
+
+# 样式临时手改备份
+/web/src/styles/*.bak
+/web/src/styles/*.bak2

@@ -200,6 +200,19 @@
 .topbar-fs:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
 .topbar-fs.on { color: var(--accent); }
 .topbar-fs.on:hover { border-color: var(--accent); background: var(--accent-soft); }
+/* 顶栏 pcap 导出按钮:录制中给醒目的红点,停止后旁边出现下载箭头。 */
+.pcap-export-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.pcap-export-btn.on { color: var(--red, #f85149); border-color: rgba(248, 81, 73, .45); background: rgba(248, 81, 73, .1); }
+.pcap-export-btn.on::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--red, #f85149); box-shadow: 0 0 6px var(--red, #f85149);
+}
+.pcap-download {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 8px; text-decoration: none;
+  color: var(--fg-dim); font-size: 14px;
+}
+.pcap-download:hover { color: var(--fg); background: var(--bar-hover); }
 /* ---- 账号切换器(AccountSelect / AccountSheet / AccountItem / AccountAvatar) ----
    两套 DOM:桌面锚定浮层、手机底部 sheet(为何不能靠 CSS 变形态,见 AccountSelect.jsx)。
    共用:触发条、账号行、徽章头像。此处按「徽章 → 触发条 → 列表 → 浮层 → sheet」组织。 */

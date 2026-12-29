@@ -296,6 +296,14 @@ CREATE TABLE IF NOT EXISTS gather_picked (
   picked_at INTEGER,
   PRIMARY KEY(account, world_owner, refresh_id)
 );
+-- 稀有野生宠的持久记录(重启/重连后恢复「最后所见」灰点,见 store/wild.go)。
+CREATE TABLE IF NOT EXISTS wild_rare (
+  account TEXT NOT NULL, world_owner TEXT NOT NULL, res INTEGER NOT NULL,
+  actor_id INTEGER NOT NULL, cfg_id INTEGER, lv INTEGER, height INTEGER, weight INTEGER,
+  voice INTEGER, mutation INTEGER, glass_type INTEGER, glass_value INTEGER,
+  x INTEGER, y INTEGER, z INTEGER, seen_at INTEGER,
+  PRIMARY KEY(account, world_owner, res, actor_id)
+);
 -- 服务器口径的按区域收集进度(进场景包下发);区域收满即可整片隐藏,无需逐点走到。
 CREATE TABLE IF NOT EXISTS star_zone (
   account TEXT NOT NULL, camp INTEGER, npc_id INTEGER,
@@ -465,13 +473,24 @@ CREATE TABLE IF NOT EXISTS flower_challenges (
 -- 图鉴炫彩收集(见 pet/handbook.go):解析登录包 PlayerPetInfo.pet_handbook,按账号记录
 -- 每个品种(pet_base_id)抓到过哪些炫彩变体(glass_type 普通/隐藏 + glass_value),
 -- 登录时整体替换(数据仅登录包携带)。
-CREATE TABLE IF NOT EXISTS handbook_glass (
-  account TEXT NOT NULL,
-  pet_base_id INTEGER NOT NULL,
-  glass_type INTEGER NOT NULL,
-  glass_value INTEGER NOT NULL,
-  PRIMARY KEY(account, pet_base_id, glass_type, glass_value)
-);
+	CREATE TABLE IF NOT EXISTS handbook_glass (
+	  account TEXT NOT NULL,
+	  pet_base_id INTEGER NOT NULL,
+	  glass_type INTEGER NOT NULL,
+	  glass_value INTEGER NOT NULL,
+	  PRIMARY KEY(account, pet_base_id, glass_type, glass_value)
+	);
+
+	-- 图鉴捕捉次数(见 pet/handbook.go 的 CatchCollect):解析登录包
+	-- PlayerPetInfo.catch_info[],记每个品种图鉴里「成功捕捉过几次」。精灵图鉴页
+	-- 「收集了就点亮」以它为准 —— 它覆盖全部已捕捉品种,而 handbook_glass 只覆盖
+	-- 有炫彩变体的那 169 个。登录时整体替换(数据仅登录包携带)。
+	CREATE TABLE IF NOT EXISTS handbook_catch (
+	  account TEXT NOT NULL,
+	  pet_base_id INTEGER NOT NULL,
+	  success_count INTEGER NOT NULL,
+	  PRIMARY KEY(account, pet_base_id)
+	);
 
 -- 订阅设备令牌(见 store/sub_token.go):一台设备/一个朋友一枚,替代早先那个由 hy2 密码
 -- 派生的单一令牌 —— 派生令牌把「踢掉一个人」和「换密码」焊死了,换成每设备一枚之后

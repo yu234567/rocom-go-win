@@ -168,8 +168,16 @@ export function useMapEngine(account) {
     return () => clearInterval(id)
   }, [hd, hdDir, stRef, focusRef])
   // gathers 要在 pois 之前:POI 图层的采集物候选点要按 gathers.picked 淡化(查缺补漏)。
-  const gathers = useGathers(account)
-  const pois = usePois(account, pos && pos.sceneResId, gathers.picked)
+  const gathersRaw = useGathers(account, null)
+  const pois = usePois(account, pos && pos.sceneResId, gathersRaw.picked)
+  // gathers.marks 按品种过滤:pois.hiddenGatherKinds(候选点「采集物」勾选组的反面)。
+  // 在 pois 之后重算 marks —— useGathers 内部的 marks 是无过滤版,这里套一层 memo:
+  // Set 引用稳定时(gathersRaw.marks/hiddenKinds 不变)不重算,实时层推送才吃得满。
+  const gathers = useMemo(() => {
+    const hidden = pois.hiddenGatherKinds
+    if (!hidden || hidden.size === 0) return gathersRaw
+    return { ...gathersRaw, marks: gathersRaw.marks.filter((g) => !hidden.has(g.n)) }
+  }, [gathersRaw, pois.hiddenGatherKinds])
   const wilds = useWildPets(account)
   wildsRef.current = wilds.marks
   const home = useHomeNests(account)
@@ -191,11 +199,13 @@ export function useMapEngine(account) {
   // rafRef 持有「确保 RAF 在跑」的函数:applyPos 写入新锚点后调一次,若 RAF 已因静止停止则重启。
   // tick 静止退出前把 rafRef.current 置为重启函数;applyPos 调用它即恢复循环。
   const rafRef = useRef(null)
+  // 位置更新监听:画中画不靠定时器轮询,而是在收到新位置/数据变化时按需渲染。
+  const posListenersRef = useRef(null)
 
   const applyFrame = useCallback(() => {
     const a = anchorRef.current
     const { zoom: z, follow: fl, vp: v } = stRef.current
-    if (!a || !worldRef.current) return
+    if (!a) return
     const dt = (performance.now() - a.t0) / 1000
     // decay 在 dt 超过 cutoff 后直接归零(不再用 e^(-dt/τ) 的亚像素小数):
     // 否则玩家静止时 cu/cv 的极小残差经 snap 的 Math.round 在整数边界反复跳,箭头/地图每帧抖 1px。
@@ -210,6 +220,10 @@ export function useMapEngine(account) {
     const heading = a.heading + a.dh * decay
     dispRef.current = { u, v: w, heading }
     if (fl) focusRef.current = { u, v: w }
+    // 离开地图页后 DOM 节点已卸载,但 dispRef 必须继续更新 —— 画中画渲染
+    // (buildSnap 的 player/签名)靠它;以前这里因 worldRef 为空提前 return,
+    // 导致切到精灵列表等页面后小窗位置冻结、画中画「不渲染」。
+    if (!worldRef.current) return
 
     const f = focusRef.current
     // ⚠️ 必须用**与 DOM 尺寸完全一致**的 z 算位移:DOM 的 width/height 是 React 渲染时
@@ -302,11 +316,20 @@ export function useMapEngine(account) {
     // 不进 React state。只在场景切换、层图切换、或从 null/无底图状态变化时才 setPos 触发重渲染,
     // 省去每秒 8 次的 MapViz 整树 JSX 构造与 React reconciliation(WildLayer/PoiLayer/NestLayer 虽
     // 被 memo 跳过,但父函数体 + 各 memo 比较函数的开销在高频位置推送下仍可观)。
+    const prevPos = posRef.current
     const noMap = p.u == null
     // 无底图场景(noMap)下 pos.x/y/z 是唯一的可见信息,必须每次更新;
     // 有底图时位置走锚点 ref+RAF,只在场景/层图/有底图状态变化时才 setPos。
     const needRender = noMap || sceneChanged || layerChanged || !posRef.current || (posRef.current && posRef.current.u == null) !== !noMap
+    // 静止时服务器仍会按 2.5~3s 发位置心跳,坐标/朝向都没变。只有真实移动(或换场景)
+    // 才通知画中画;否则每次心跳都会把已经停掉的 5 秒渲染循环重新拉起来。
+    const moved = !prevPos || sceneChanged
+      || p.u !== prevPos.u || p.v !== prevPos.v || p.heading !== prevPos.heading
+      || p.x !== prevPos.x || p.y !== prevPos.y || p.z !== prevPos.z
     posRef.current = p // 始终同步:无论是否 setPos,onTap 距离计算都需最新坐标
+    // 坐标/朝向/场景/图层都没变(静止心跳):只更新 posRef,不重设锚点、不 poke
+    // 主地图 RAF、不通知画中画。否则心跳会把这两层渲染都反复唤醒。
+    if (!moved && !layerChanged) return
     if (needRender) setPos(p)
     if (sceneChanged) {
       sceneRef.current = p.img
@@ -329,6 +352,11 @@ export function useMapEngine(account) {
     // 新锚点已写入:若 RAF 因上一段静止而停了,这里重启一帧;tick 检测到新锚点(dt 重置、
     // 或有速度)不满足静止条件会自然续跑。layerOnly 分支不动锚点,故无需重启。
     rafRef.current?.()
+    if (posListenersRef.current) {
+      for (const fn of posListenersRef.current) {
+        try { fn(moved) } catch { /* 单个监听者出错不影响其它 */ }
+      }
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 切账号:清掉场景/外推/视图状态,等下面的快照重取(顺序在 reset 之后)。
@@ -359,6 +387,13 @@ export function useMapEngine(account) {
     setDetailGid(null); setWildTip(null); setWildDist(null)
   }, [])
 
+  // onPos 给画中画订阅位置包(applyPos 每次收到新位置时调用)。
+  const onPos = useCallback((fn) => {
+    if (!posListenersRef.current) posListenersRef.current = new Set()
+    posListenersRef.current.add(fn)
+    return () => { posListenersRef.current?.delete(fn) }
+  }, [])
+
   return {
     pos, hasMap, imgError, layerError, setImgError, setLayerError,
     // account:地图页的自检(useHealth)要按账号查 /api/health。
@@ -374,6 +409,7 @@ export function useMapEngine(account) {
     focusRef, // { u, v } 视口中心对应的地图坐标
     sceneRef, layerRef, // 当前场景底图名/层图名
     draggingRef, pokeFrame,
+    onPos,
     // 稀有精灵图标尺寸(px):侧栏「稀有图标大小」写入,WildLayer 用它设 --rare-size。
     wildsRarePx: wilds.rarePx,
   }
@@ -381,8 +417,7 @@ export function useMapEngine(account) {
 
 // MapViz 地图本体渲染:从 .map-vp 到标记层、控制按钮。
 // engine 由 useMapEngine 产出(内部持有 sceneRef/layerRef/anchorRef 等,这里只读 pos)。
-// pip 是画中画控制器(见 usePip.js);不传则不显示画中画按钮。
-export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
+export function MapViz({ engine, layersActive, onToggleLayers }) {
   // 本函数与 useMapEngine **不是同一个作用域**,漏传就只在运行时炸 ReferenceError
   // (vite build 不做 no-undef 检查,构建照样过)—— 曾因此地图整页白屏。
   const { pos, hasMap, layerError, setImgError, setLayerError,
@@ -442,30 +477,8 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
         onClick={() => view.zoomAround(1 / 1.4, view.vp.w / 2, view.vp.h / 2)}>－</button>
       <button className={'map-btn' + (view.follow ? ' on' : '')} title="回到当前位置"
         disabled={!zoomReady} onClick={() => view.setFollow(true)}>◎</button>
-      {/* 画中画:开启后地图投到系统悬浮窗,切页/切出浏览器都继续更新。
-          不支持的浏览器置灰并说明原因,不静默失败(见 usePip 的 detect)。
-          小窗缩放跟随主地图(即上面那组 ＋/－),故没有独立的缩放按钮——
-          小窗不可交互,再给一对按钮只是徒增困惑。 */}
-      {pip && (
-        <>
-          <button className={'map-btn map-pip-toggle' + (pip.active ? ' on' : '')}
-            disabled={!pip.cap.ok}
-            title={pip.cap.ok
-              ? (pip.active ? '关闭画中画' : '画中画:把地图投到系统悬浮窗(切出浏览器也继续更新)')
-              : '画中画不可用:' + pip.cap.why}
-            onClick={pip.toggle}>⧉</button>
-          {/* 小窗**独立**缩放:只在画中画开着时出现。原先只能跟着主地图一起缩放,
-              想让小窗看得近一点就得连大图一起动,很别扭(用户要求给一对 +/-)。 */}
-          {pip.active && (
-            <>
-              <button className="map-btn map-pip-zoom" title={`小窗放大(当前 ${Math.round(pip.pipZoom * 100)}%)`}
-                onClick={pip.zoomIn}>＋</button>
-              <button className="map-btn map-pip-zoom" title={`小窗缩小(当前 ${Math.round(pip.pipZoom * 100)}%)`}
-                onClick={pip.zoomOut}>－</button>
-            </>
-          )}
-        </>
-      )}
+      {/* 浏览器原生画中画(⧉ 及它那组独立 ＋/－)已下线:原生鼠标穿透小窗由 exe 的
+          「开启小窗」「地图大小」控制,这里只保留主地图自己的 ＋/－。 */}
     </div>
   )
 
@@ -474,7 +487,8 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
       {!pos && <div className="empty">等待位置数据…(需后端正在抓包/回放,且玩家已登录并移动过)</div>}
       {pos && (hasMap ? (
         <div className="map-vp" ref={view.attachVp} {...handlers}>
-          <div className="map-world" ref={worldRef} style={{ width: mapPx, height: mapPx }}>
+          <div className="map-world" ref={worldRef}
+            style={{ width: mapPx, height: mapPx, '--collected-opacity': (pois.collectedOpacity ?? 50) / 100 }}>
             <img className="map-base" src={imgURL(`bigmap/${pos.img}.webp`)} alt={pos.sceneName}
               draggable={false} onError={() => setImgError(true)}
               style={{ width: basePx, height: basePx, transform: `scale(${mapPx / basePx})`, transformOrigin: '0 0' }} />
@@ -573,18 +587,39 @@ export function MapViz({ engine, layersActive, onToggleLayers, pip }) {
 
 // —— 标记层(memo 子组件,原 MapPage 底部那三个,移到此共用)——
 // gatherPx：采集物候选点（gather:）自己的图标高度；其余 POI 图层仍用 CSS 里的 26px。
-const PoiLayer = React.memo(({ marks, mapPx, gatherPx }) => (
-  <>{marks.map((p, i) => (
-    <img key={i} alt="" draggable={false}
-      className={'map-poi' + (p.sure ? ' sure' : '') + (p.done ? ' collected' : '')}
-      src={imgURL(p.icon)} title={p.done ? `${p.n}（已采集）` : p.n}
-      style={{
-        left: p.u * mapPx, top: p.v * mapPx,
-        // 采集物候选点用「采集物」自己的尺寸；星星/零件等仍走 CSS 默认 26px。
-        ...(p.k && p.k.startsWith('gather:') ? { height: gatherPx } : null),
-      }} />
-  ))}</>
-))
+const PoiLayer = React.memo(({ marks, mapPx, gatherPx }) => {
+  // 「全部采集物」有 3600+ 个候选点。全画出来时 DOM 节点太多,缩小后所有点同时
+  // 可见会非常卡;而且图标互相重叠也看不清。按屏幕网格去重:每个图标大小的格子
+  // 只留一个代表点。放大时格子自动变多,恢复显示更多候选点。
+  const visible = React.useMemo(() => {
+    const cell = Math.max(24, gatherPx || 26)
+    const seen = new Set()
+    const out = []
+    for (const p of marks) {
+      if (!p.k || !p.k.startsWith('gather:')) {
+        out.push(p)
+        continue
+      }
+      const key = Math.floor(p.u * mapPx / cell) + ':' + Math.floor(p.v * mapPx / cell)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(p)
+    }
+    return out
+  }, [marks, mapPx, gatherPx])
+  return (
+    <>{visible.map((p) => (
+      <img key={p.k + ':' + p.u + ':' + p.v} alt="" draggable={false}
+        className={'map-poi' + (p.sure ? ' sure' : '') + (p.done ? ' collected' : '')}
+        src={imgURL(p.icon)} title={p.done ? `${p.n}（已采集）` : p.n}
+        style={{
+          left: p.u * mapPx, top: p.v * mapPx,
+          // 采集物候选点用「采集物」自己的尺寸；星星/零件等仍走 CSS 默认 26px。
+          ...(p.k && p.k.startsWith('gather:') ? { height: gatherPx } : null),
+        }} />
+    ))}</>
+  )
+})
 
 // GatherLayer 实时采集物:此刻玩家周围真刷着的那些(与 PoiLayer 的候选点相对)。
 // 图标用**实体自己的品种图标**;10 个品种客户端没出图标资产,后端已退回图层标记
@@ -659,12 +694,9 @@ const WildLayer = React.memo(({ marks, mapPx, wildTip, dist, rangeRules = [], wi
             ...p.style,
             // 稀有精灵尺寸:四类(异色/炫彩/污染/±100 满声)统一走这个变量。
             ...(precious ? { '--rare-size': wildsRarePx + 'px' } : null),
-            // ⚠️ 红圈必须写在 p.style 之后:区间规则给的 boxShadow(如婉转声的绿色发光)
-            // 会盖掉它,导致「离开了却没有红框」。离开视野时以红圈为准。
-            ...(p.stale && precious ? {
-              boxShadow: '0 0 0 3px #ff3b30, 0 0 10px 3px rgba(255,59,48,.65)',
-              borderColor: '#ff3b30',
-            } : null),
+            // ⚠️ 不再覆盖 p.style:离开视野的红圈已由 wildRing 作为 border 外侧
+            // 单独一圈 red box-shadow 生成,内部 borderColor 保留类别色
+            // (用户 2026-12-22:只要外面那个圈是红的,别把里面也染红)。
           }}>
           <span className="map-wild-rare-halo" />
           {p.img ? <img className="map-wild-face" src={imgURL(p.img)} alt="" draggable={false} /> : <span className="map-wild-face-fallback">🐾</span>}

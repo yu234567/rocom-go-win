@@ -13,7 +13,7 @@ export default function AdminLoginCard({
         <p className="admin-hint">
           {configured
             ? '输入管理员密码进入管理面板'
-            : '首次进入,请设置管理员密码(至少 4 位)'}
+            : '首次进入,请设置管理员密码(至少 8 位)'}
         </p>
         <form onSubmit={onSubmit}>
           <input

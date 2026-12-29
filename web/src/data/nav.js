@@ -13,7 +13,10 @@ export const NAV = [
       { to: '/eggs', label: '精灵蛋', icon: IconEgg },
       { to: '/breeding', label: '培育', icon: IconBreeding },
       { to: '/handbook', label: '炫彩图鉴', icon: IconSparkle },
+      { to: '/pet-book', label: '精灵图鉴', icon: IconPaw },
+      { to: '/showcase', label: '自定义展示', icon: IconSparkle },
       { to: '/events', label: '捕获事件', icon: IconBell },
+      { to: '/import-preset', label: 'web 预设', icon: IconSparkle },
     ],
   },
   {

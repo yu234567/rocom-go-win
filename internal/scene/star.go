@@ -61,6 +61,9 @@ const (
 // NpcActor 是服务器下发的一个 NPC 实体(只取判定收集状态与野生宠物图层需要的字段)。
 type NpcActor struct {
 	ActorID   uint64 // base.actor_id;离开 AOI/被收走时服务器只给这个 id(见 ParseActorLeave)
+	// Name:base.name(field 12) —— 实体的显示名。龙棋士(29401)的 Name 就是
+	// 「红龙骑士」「金龙骑士」这类区别用的名字(见 pipeline 的 dragons)。
+	Name      string
 	CfgID     int32  // npc_cfg_id(NPC_CONF.id)
 	RefreshID int32  // npc_content_cfg_id(NPC_REFRESH_CONTENT_CONF.id),对应 POI.R
 	Pendant   int32  // 挂件状态(仅石像有:PendantUncollected/PendantCollected;其余为 0)
@@ -72,6 +75,10 @@ type NpcActor struct {
 	Weight     int32 // npc_base.weight(÷1000=千克)
 	Voice      int32 // npc_base.voice(嗓音,-100~100)
 	Mutation   int32 // npc_base.mutation_type,位标志,见下 Mutation* 常量(与 PetData 同一套)
+	// Nature:npc_base.nature(13)。普通野生宠**恒为占位常量 30(踏实)**,不是真实性格
+	// (见 docs/data.md 3.5「两个坑」)。龙龙骰奇遇里若出现别的值,说明奇遇给了真性格 ——
+	// 届时才可用(见 pipeline/dragons.go 的判断)。
+	Nature     int32
 	GlassType  int32 // npc_base.glass_info.glass_type(0=GT_NULL 非炫彩 / 1=普通炫彩 / 2=隐藏炫彩)
 	GlassValue int32 // npc_base.glass_info.glass_value(是哪一种炫彩,见 gamedata.DB.GlassDesc)
 	// 以下为**家园**实体独有(见 home.go 与 docs/data.md 3.6):
@@ -193,6 +200,8 @@ func parseActorInfo(b []byte) (NpcActor, bool) {
 				a.Weight = int32(v)
 			case 14:
 				a.Mutation = int32(v)
+			case 13:
+				a.Nature = int32(v)
 			case 31:
 				a.Voice = int32(v) // int32,可为负(varint 补码 10 字节),转换即得
 			}
@@ -221,7 +230,11 @@ func parseActorInfo(b []byte) (NpcActor, bool) {
 	}
 	a.HomePet = parseHomePet(npc)
 	if base := subMsg(npc, 1); base != nil {
-		scanFields(base, func(num protowire.Number, typ protowire.Type, _ []byte, v uint64) {
+		scanFields(base, func(num protowire.Number, typ protowire.Type, val []byte, v uint64) {
+			if typ == protowire.BytesType && num == 12 { // base.name
+				a.Name = string(val)
+				return
+			}
 			if typ != protowire.VarintType {
 				return
 			}

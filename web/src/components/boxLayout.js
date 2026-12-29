@@ -7,12 +7,16 @@
 // 文件名**不要**用 boxmap.js:同目录下的组件是 BoxMap.jsx,两者只差大小写,而 Windows
 // 文件系统不区分大小写 —— `import BoxMap from './BoxMap'` 会命中 boxmap.js(vite 按
 // .js 优先于 .jsx 探测),报「default is not exported」,且只在构建时才暴露。
-export function buildContainers(teams, boxes) {
+export function buildContainers(teams, boxes, { withTeam = true } = {}) {
   // 原始 18 格为队序(team*6+pos);转置为「行=位置、列=队伍」的显示序(pos*3+team)
   const raw = (teams && teams.slots && teams.slots.length) ? teams.slots : new Array(18).fill(0)
   const teamDisplay = []
   for (let pos = 0; pos < 6; pos++) for (let t = 0; t < 3; t++) teamDisplay.push(raw[t * 6 + pos])
-  const list = [{ type: 'team', name: '大世界队伍', cols: 3, slots: teamDisplay, heads: (teams && teams.heads) || {} }]
+  // 「我的精灵」页与「自定义展示」页的筛选侧栏都不显示大世界队伍(用户 2026-12-25:
+  // 两边大世界队伍去除) —— withTeam 传 false。定位弹窗仍要它(玩家照着数第几队第几位)。
+  const list = withTeam
+    ? [{ type: 'team', name: '大世界队伍', cols: 3, slots: teamDisplay, heads: (teams && teams.heads) || {} }]
+    : []
   for (const b of boxes || []) {
     list.push({ type: 'box', id: b.id, name: b.name || ('盒' + b.id), cols: 6, slots: b.slots, heads: b.heads || {} })
   }

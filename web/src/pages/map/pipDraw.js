@@ -21,6 +21,8 @@ import {
 } from './pipGeom'
 
 const TAU = Math.PI * 2
+// 小窗里的玩家雷达箭头按网页尺寸的 70% 画(用户反馈整支箭头太大)。
+const OVERLAY_ARROW_SCALE = 0.7
 
 // 跑图路线的三层描边(casing)与端点深色外环,照抄 styles/map.css 与 useRoutes.jsx
 // 的 RouteLayer:底图地形色不可控,靠深色外圈在亮背景(雪地/沙地)上勾边、
@@ -148,7 +150,10 @@ function featheredAvatar(im, scale) {
 export function parseRings(boxShadow) {
   const out = []
   if (!boxShadow) return out
-  for (const seg of String(boxShadow).split(',')) {
+  // 按「不在 rgba(...) 括号内」的逗号切分 —— rgba() 自身带逗号,
+  // 直接 split(',') 会把颜色拆碎(圈色带透明度后必踩)。
+  const segs = String(boxShadow).split(/,(?![^()]*\))/)
+  for (const seg of segs) {
     const nums = [...seg.matchAll(/(-?[\d.]+)px/g)]
     if (!nums.length) continue
     const last = nums[nums.length - 1]
@@ -389,7 +394,8 @@ function drawPois(ctx, snap, focus, mapPx, w, h, palette, scale) {
     // 已采集:降透明度 0.6 + 灰度,与页面上 .map-poi.collected 的视觉一致。
     // 之前小窗只管画不管这个状态,采过的点在画中画里跟没采一样(用户反馈)。
     if (p.done) {
-      ctx.globalAlpha = 0.5
+      // 与主地图同一个「已采集不透明度」(侧栏可调,见 usePois.collectedOpacity)。
+      ctx.globalAlpha = snap.collectedOpacity != null ? snap.collectedOpacity : 0.5
       try { ctx.filter = 'grayscale(.2)' } catch { /* 老浏览器不支持,忽略 */ }
     }
     if (!im) { // 图没加载完:先画个占位圆,下一帧自然补上
@@ -495,7 +501,7 @@ function drawNests(ctx, snap, focus, mapPx, w, h, palette, scale) {
 // 这类宠离开视野后要留红环,方便回头找。
 function isPreciousWild(p) {
   const ks = p.kinds || []
-  if (ks.includes('shiny') || ks.includes('colorful')) return true
+  if (ks.includes('shiny') || ks.includes('colorful') || ks.includes('pollution')) return true
   return p.voice === 100 || p.voice === -100
 }
 
@@ -505,17 +511,19 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
     if (!inView(s.x, s.y, w, h)) continue
     const kinds = p.kinds || []
     const rare = kinds.includes('shiny') || kinds.includes('colorful')
+    // 稀有精灵尺寸:与主地图一致,异色/炫彩/污染/±100 满声四类统一用 rareIconPx。
+    const precious = rare || kinds.includes('pollution') || p.voice === 100 || p.voice === -100
     const all = !!p.all
-    const size = (all ? SIZES.wildAll : rare ? SIZES.wildRare : SIZES.wild) * scale
+    const size = (all ? SIZES.wildAll : precious ? (snap.rareIconPx || SIZES.wildRare) : SIZES.wild) * scale
     const r = size / 2
     const st = p.style || {}
 
     ctx.save()
-    // 降级与失效:全部野生 opacity .55 + grayscale .4;已离开视野 opacity .4 + grayscale .6
+    // 降级与失效:全部野生压暗;已离开视野只降亮度,不用 grayscale
+    // (否则按类别着色的圈和外层红圈都会被洗灰/失真,用户 2026-12-22)。
     if (all) { ctx.globalAlpha = 0.55; ctx.filter = 'grayscale(.4)' }
-    // 稀有的「最后所见」(异色/炫彩/±100 满声):不压暗,末尾补红环
     const staleRare = p.stale && !all && isPreciousWild(p)
-    if (p.stale) { ctx.globalAlpha = all ? 0.25 : staleRare ? 0.85 : 0.4; ctx.filter = 'grayscale(.2)' }
+    if (p.stale) { ctx.globalAlpha = all ? 0.25 : staleRare ? 0.85 : 0.4 }
 
     // 头像:裁圆铺满。稀有宠的头像再放大 1.3 裁掉资源留白。
     // **不铺实心底色**(与 map.css 的 .map-wild 一致):羽化边缘要能透出底图。
@@ -537,37 +545,35 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
     }
     ctx.restore()
 
-    // 稀有的最后所见:红环(对应页面 .map-wild.stale-rare 的 box-shadow)
-    if (staleRare) {
+    // 圈色与主地图同一口径(见 wildMatch.wildRing 的色表):
+    // 污染紫 / 大块头金 / 小不点白 / 婉转声青 / 粗嗓门棕;炫彩画分段多彩圈。
+    const drawCircle = (color, radius, lw) => {
       ctx.save()
-      ctx.shadowColor = 'rgba(255, 59, 48, .6)'
-      ctx.shadowBlur = 8 * scale
-      ctx.strokeStyle = '#ff3b30'
-      ctx.lineWidth = 2.5 * scale
-      ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.5 * scale, 0, TAU); ctx.stroke()
+      ctx.lineWidth = lw
+      ctx.strokeStyle = color
+      ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, TAU); ctx.stroke()
       ctx.restore()
     }
-    if (rare) {
-      // 稀有光环:金色细环 + 外发光。CSS 里是两道反向旋转的 conic 渐变环,
-      // 这里画成静态的单圈金环 + 柔光——小窗里靠「金色粗细」认稀有度已足够。
+    if (st.rainbowRing) {
+      // 炫彩:沿圆周把色板铺成多彩圈(逐段画弧,所有 canvas 都支持)
+      const cols = st.rainbowRing
+      const seg = TAU / cols.length
+      const bw = (parseFloat(st.borderWidth) || 3) * scale
       ctx.save()
-      ctx.shadowColor = 'rgba(255, 213, 74, .55)'
-      ctx.shadowBlur = 12 * scale
-      ctx.lineWidth = 3 * scale
-      ctx.strokeStyle = palette.star
-      ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.5 * scale, 0, TAU); ctx.stroke()
+      ctx.lineWidth = bw
+      cols.forEach((col, k) => {
+        ctx.strokeStyle = col
+        ctx.beginPath()
+        ctx.arc(s.x, s.y, r - bw / 2, k * seg - Math.PI / 2, (k + 1) * seg - Math.PI / 2)
+        ctx.stroke()
+      })
       ctx.restore()
     } else if (st.borderColor) {
-      // 普通类别:主描边(奖牌命中时加粗到 3px)
       const bw = (parseFloat(st.borderWidth) || 2) * scale
-      ctx.lineWidth = bw
-      ctx.strokeStyle = st.borderColor
-      ctx.beginPath(); ctx.arc(s.x, s.y, r - bw / 2, 0, TAU); ctx.stroke()
+      drawCircle(st.borderColor, r - bw / 2, bw)
     }
 
     // 叠加外环:wildRing 把多类别叠成 box-shadow,逐环外扩描边还原。
-    // 带 blur 的那一档是柔光,用 shadow 画在最后一圈外。
-    // spread/blur 都是 CSS 像素,同样按 scale 换算。
     let prev = 0
     for (const ring of parseRings(st.boxShadow)) {
       if (ring.blur > 0) {
@@ -583,10 +589,19 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
       const spread = ring.spread * scale
       if (spread <= prev) continue
       const lw = spread - prev
-      ctx.lineWidth = lw
-      ctx.strokeStyle = ring.color
-      ctx.beginPath(); ctx.arc(s.x, s.y, r + prev + lw / 2, 0, TAU); ctx.stroke()
+      drawCircle(ring.color, r + prev + lw / 2, lw)
       prev = spread
+    }
+
+    // 稀有的最后所见:红环(对应页面 .map-wild.stale-rare 的 box-shadow)
+    if (staleRare && !st.borderColor && !st.boxShadow) {
+      ctx.save()
+      ctx.shadowColor = 'rgba(255, 59, 48, .6)'
+      ctx.shadowBlur = 8 * scale
+      ctx.strokeStyle = '#ff3b30'
+      ctx.lineWidth = 2.5 * scale
+      ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.5 * scale, 0, TAU); ctx.stroke()
+      ctx.restore()
     }
 
     // 异色/炫彩角标:右上角的圆盘徽章(16px)+ 图标(10px)
@@ -621,7 +636,7 @@ function drawWilds(ctx, snap, focus, mapPx, w, h, palette, scale) {
 function drawArrow(ctx, snap, focus, mapPx, w, h, palette, scale) {
   const p = snap.player
   const s = worldToScreen(p.u, p.v, focus, mapPx, w, h)
-  const arrowSize = SIZES.arrow * scale
+  const arrowSize = SIZES.arrow * OVERLAY_ARROW_SCALE * scale
   ctx.save()
   // 光晕
   const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, arrowSize)
@@ -648,8 +663,9 @@ function drawArrow(ctx, snap, focus, mapPx, w, h, palette, scale) {
   // 在浅色草地/雪地上不够跳 —— 用户反馈过「不明显」。
   ctx.fillStyle = brightenRed(palette.red)
   ctx.fill()
-  // 描边随 k 一起放大;宽度与网页版 strokeWidth 2.2(按 24 视口)对齐。
-  ctx.lineWidth = 2.2 * scale
+  // 描边宽度按 24×24 视口定义,随 k 缩放即可;不要再乘一次 markerScale,
+  // 否则线宽会变成 scale² 倍,小窗里看起来比网页粗一圈。
+  ctx.lineWidth = 2.2
   ctx.strokeStyle = '#fff'
   ctx.lineJoin = 'round'
   ctx.stroke()

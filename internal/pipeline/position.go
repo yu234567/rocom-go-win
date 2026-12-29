@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"time"
@@ -26,6 +27,8 @@ func (p *Pipeline) handleScene(m capture.Message, acc string) bool {
 	case m.Direction == gcp.S2C && m.Opcode == scene.OpPlayActsBatchNotify:
 		p.observeStars(m.Session, acc, m.AppBody)
 		p.observeWilds(m.Session, acc, m.AppBody, m.Time, false)
+		// 龙龙骰奇遇透视:同一批 AOI 实体里若出现龙棋士,顺带把护盾内的精灵透出来。
+		p.noteDragonActors(m.Session, scene.ParseActorEnter(m.AppBody), m.Time, false)
 		p.observeGathers(m.Session, acc, m.AppBody, m.Time, false)
 		p.observeHome(m.Session, acc, m.AppBody)
 	case m.Direction == gcp.C2S && m.Opcode == scene.OpNpcPendantInteractReq:
@@ -58,8 +61,18 @@ func (p *Pipeline) handleScene(m capture.Message, acc string) bool {
 	case m.Direction == gcp.S2C && m.Opcode == scene.OpBattleFinishNotify:
 		p.onBattleFinish(m.Session, acc, m.AppBody, m.Time)
 		p.onBattleEnd(m, acc) // 同一条结算消息:那边管野怪标记,这边管玩家状态
+		// 0x132c 结算也带双方完整 PetData(含性格),一并收进奇遇战斗单位。
+		p.applyDragonBattle(m.Session, m.AppBody, m.Time)
 	case m.Direction == gcp.S2C && m.Opcode == scene.OpBattleEnterNotify:
 		p.onBattleEnter(m, acc)
+		// 0x1316 进战:init_info 里 #5=我方/#6=对面的**完整 PetData**(带性格)。
+		p.applyDragonBattle(m.Session, m.AppBody, m.Time)
+	case m.Direction == gcp.S2C && m.Opcode == scene.OpBattleInfo:
+		// 0x131a 战斗详情(带双方完整 PetData,含性格) —— 奇遇看性格的关键。
+		p.applyDragonBattle(m.Session, m.AppBody, m.Time)
+	case m.Direction == gcp.S2C && m.Opcode == scene.OpBattleSwitch:
+		// 0x1324 换人:对面上场单位的完整 PetData。
+		p.applyDragonBattle(m.Session, m.AppBody, m.Time)
 	case m.Direction == gcp.C2S && m.Opcode == scene.OpSceneMoveReq:
 		p.onMove(m, acc)
 	case m.Direction == gcp.S2C && m.Opcode == scene.OpOnlineVisitorInfoNotify:
@@ -87,6 +100,9 @@ func (p *Pipeline) onEnterScene(m capture.Message, acc string) {
 		// prevRes:赋值前的场景 id,用于判断「是不是同场景」。
 		prevRes := cs.res
 		cs.res, cs.room = res, room
+		if prevRes != res {
+			log.Printf("场景切换: res %d → %d (room %d)", prevRes, res, room)
+		}
 		p.st.SaveSessionScene(m.Session, res, room) // 落盘供重启恢复
 		p.leaveHome(m.Session, acc, res)            // 出了家园就撤掉小窝图层
 		// 换场景/传送后旧区域一律作废:服务器不为它们补发离开事件,只在落地后重发进入事件
@@ -129,6 +145,9 @@ func (p *Pipeline) onTeleport(m capture.Message, acc string) {
 	// 赋值之后两者永远相等,判断就失效了。
 	prevRes := cs.res
 	cs.res, cs.room = tp.ResID, tp.Room
+	if prevRes != tp.ResID {
+		log.Printf("场景传送: res %d → %d (room %d)", prevRes, tp.ResID, tp.Room)
+	}
 	p.st.SaveSessionScene(m.Session, tp.ResID, tp.Room)
 	p.leaveHome(m.Session, acc, tp.ResID) // 传送走了就撤掉小窝图层(进家园时由快照重建)
 	p.resetAreas(m.Session)
@@ -156,6 +175,12 @@ func (p *Pipeline) onTeleport(m capture.Message, acc string) {
 func (p *Pipeline) onPlayActs(m capture.Message, acc string) {
 	p.observeStars(m.Session, acc, m.AppBody)
 	p.observeWilds(m.Session, acc, m.AppBody, m.Time, false)
+	// 奇遇:同一条 0x0414 里的 actor_enter 也可能是龙棋士或它护盾内的精灵。
+	p.noteDragonActors(m.Session, scene.ParseActorEnter(m.AppBody), m.Time, false)
+	// 离开 AOI 的实体:奇遇追踪要把它们撤掉(龙棋士走了 = 这场奇遇结束)。
+	if left := scene.ParseActorLeave(m.AppBody); len(left) > 0 {
+		p.dropDragon(m.Session, left, m.Time)
+	}
 	p.observeGathers(m.Session, acc, m.AppBody, m.Time, false)
 	// 区域进/出:玩家真正踩进/离开区域触发体(3D 体积)时服务器才下发,是选层的权威依据。
 	acts := scene.ParseAreaActs(m.AppBody)
@@ -382,6 +407,43 @@ func (p *Pipeline) onBattleEnter(m capture.Message, acc string) {
 	}
 	id := scene.ParseBattleID(m.AppBody)
 	cs.battleID, cs.battleAt = id, m.Time
+	// 新一场战斗:先默认「不是龙棋士战斗」(野战的 nature 不可信);下面查表命中才置 true。
+	if cs.dragon != nil {
+		cs.dragon.chessBattle = false
+	}
+	// 进战时把被挑战的 NPC(龙棋士)的 actor_id 记下来 —— 用来区分红/金龙骑士:
+	// 同一个 actor 在场景实体里带的是哪个 cfg,就能反推出这场打的是哪一种。
+	if npcID := scene.ParseBattleNpcID(m.AppBody); npcID != 0 {
+		if cs.dragon != nil {
+			if c, ok := cs.dragon.chess[npcID]; ok {
+				// 龙棋士战斗:这场战斗的敌方 nature 才可信(见 dragonTracker.chessBattle)。
+				cs.dragon.chessBattle = true
+				log.Printf("龙棋士战斗: 挑战 actor=%d cfg=%d mut=%d nature=%d pos=%d,%d,%d",
+					npcID, c.CfgID, c.Mutation, c.Nature, c.Pos.X, c.Pos.Y, c.Pos.Z)
+				// 顺带打一下它邻域内的精灵(护盾内精灵),方便把「红/金」和精灵对上。
+				bestName := ""
+				var bestD int64 = -1
+				for pid, a := range cs.dragon.pets {
+					dx := int64(a.Pos.X - c.Pos.X)
+					dy := int64(a.Pos.Y - c.Pos.Y)
+					d := dx*dx + dy*dy
+					if bestD < 0 || d < bestD {
+						bestD = d
+						n := ""
+						if b, ok := p.db.NpcPetBase(uint32(a.CfgID)); ok {
+							if info, ok := p.db.PetBase(b); ok {
+								n = info.Name
+							}
+						}
+						bestName = fmt.Sprintf("%s(pid=%d d=%d)", n, pid, d)
+					}
+				}
+				log.Printf("龙棋士战斗: 最近精灵 %s", bestName)
+			} else {
+				log.Printf("龙棋士战斗: 挑战 actor=%d (不在龙棋士表里)", npcID)
+			}
+		}
+	}
 	// 复用传送落点那条路:只带 Pos 的合成 MoveReq,把当前位置重发一遍。
 	p.pushPos(acc, p.buildPos(cs, acc, cs.res, cs.room, scene.MoveReq{Pos: cs.pos}, m.Time))
 }

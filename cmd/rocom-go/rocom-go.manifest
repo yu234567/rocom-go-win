@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  rocom-go 的应用清单(manifest)。
+
+  level="requireAdministrator":程序**默认以管理员身份运行**。Windows 在进程
+  启动时据此自动弹 UAC 提权 —— 不需要代码里调 ShellExecuteW("runas")(那是阻塞
+  调用,会卡在启动阶段),也不需要 bat 来提权。
+
+  嵌入方式:放进 rocom-go.rc,由 windres 编成 .syso,Go 链接器自动嵌入。
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+    name="rocom-go"
+    type="win32"
+    version="1.0.0.0"
+    processorArchitecture="x86"
+    publicKeyToken="00000000000000000000000000000000"
+  />
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel
+          level="requireAdministrator"
+          uiAccess="false"
+        />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
+  <!-- DPI 感知:声明 PerMonitorV2,让整个进程按物理像素绘制 —— 否则进程默认是
+       DPI-unaware,系统会把 780×680 的逻辑窗口整体拉伸(125%/150% 缩放下字体与
+       控件模糊、错位);而悬浮窗线程又单独设了 PER_MONITOR_AWARE_V2,两者不一致
+       更明显。这里统一成 PerMonitorV2(与 overlay_windows.go 的线程设置一致)。 -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
