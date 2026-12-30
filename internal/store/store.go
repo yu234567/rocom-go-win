@@ -296,6 +296,33 @@ CREATE TABLE IF NOT EXISTS gather_picked (
   picked_at INTEGER,
   PRIMARY KEY(account, world_owner, refresh_id)
 );
+-- 跑图记录(batch):一次「开始记录 → 结束记录」的采集物收集清单(见 store/gather_run.go)。
+-- 一次跑图里采到的东西按刷新点去重落到 gather_run_item,id 由服务端生成(前端拿到后即固定)。
+CREATE TABLE IF NOT EXISTS gather_run (
+  id TEXT PRIMARY KEY,
+  account TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  scene_res INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_gather_run_account ON gather_run(account, started_at);
+-- 一次跑图里采到的采集物(每条 = 一个刷新点,含名/品种/图标/坐标/数量/时刻)。
+-- rid 是刷新点 id(= gather_picked.refresh_id),同一次跑图里同点只记一条、count 累加。
+CREATE TABLE IF NOT EXISTS gather_run_item (
+  run_id TEXT NOT NULL,
+  rid INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  icon TEXT NOT NULL DEFAULT '',
+  x INTEGER NOT NULL DEFAULT 0,
+  y INTEGER NOT NULL DEFAULT 0,
+  z INTEGER NOT NULL DEFAULT 0,
+  count INTEGER NOT NULL DEFAULT 1,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY(run_id, rid)
+);
+CREATE INDEX IF NOT EXISTS idx_gather_run_item_run ON gather_run_item(run_id);
 -- 稀有野生宠的持久记录(重启/重连后恢复「最后所见」灰点,见 store/wild.go)。
 CREATE TABLE IF NOT EXISTS wild_rare (
   account TEXT NOT NULL, world_owner TEXT NOT NULL, res INTEGER NOT NULL,

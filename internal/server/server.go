@@ -291,6 +291,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/pois", s.handlePois)
 	s.mux.HandleFunc("GET /api/gathers", s.handleGathers)
+	// 跑图记录:一次「开始记录 → 结束记录」的采集物收集清单(见 api_gather_run.go)。
+	s.mux.HandleFunc("GET /api/gather-runs", s.handleGatherRuns)
+	s.mux.HandleFunc("POST /api/gather-runs", s.handleGatherRunStart)
+	s.mux.HandleFunc("POST /api/gather-runs/{id}/end", s.handleGatherRunEnd)
+	s.mux.HandleFunc("POST /api/gather-runs/{id}/items", s.handleGatherRunAddItem)
+	s.mux.HandleFunc("DELETE /api/gather-runs/{id}", s.handleGatherRunDelete)
 	s.mux.HandleFunc("GET /api/wildpets", s.handleWildPets)
 	s.mux.HandleFunc("DELETE /api/wildpets", s.handleClearWildPets)
 	// web 预设导入:exe 拖入 JSON → 暂存 → #/import-preset 页取走写 localStorage

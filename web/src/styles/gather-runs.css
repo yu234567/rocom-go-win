@@ -1,0 +1,113 @@
+/* 跑图记录页面:一次「开始记录 → 结束记录」的采集物收集清单。
+   布局 = 工具栏(开始/结束) + 状态条(记录中) + 汇总卡 + 历史列表;
+   风格与 flowers / events 等页一致(卡片化、--bg-1 底、--line 边)。 */
+
+.gather-runs-page {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 18px 24px 64px; max-width: 1180px; margin: 0 auto;
+}
+
+/* —— 工具栏 —— */
+.gr-toolbar {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap;
+}
+.gr-toolbar-left h2 { margin: 0 0 4px; font-size: 22px; }
+.gr-hint { margin: 0; color: var(--fg-dim); font-size: 13px; }
+.gr-toolbar-right { display: flex; align-items: center; gap: 8px; }
+.gr-toolbar-right .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+.gr-msg {
+  font-size: 13px; color: var(--accent); padding: 8px 12px;
+  background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius-md);
+}
+.gr-error { font-size: 13px; color: var(--red); }
+
+/* —— 记录中状态条 —— */
+.gr-active {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px; border-radius: var(--radius-lg);
+  background: var(--bg-1); border: 1px solid var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+.gr-active-dot {
+  width: 12px; height: 12px; border-radius: 50%; flex: none;
+  background: var(--green); box-shadow: 0 0 0 4px rgba(63, 185, 80, .18);
+  animation: gr-pulse 1.4s ease-in-out infinite;
+}
+@keyframes gr-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+.gr-active-main { display: flex; flex-direction: column; gap: 2px; }
+.gr-active-main b { font-size: 15px; }
+.gr-active-sub { font-size: 12px; color: var(--fg-dim); }
+
+/* —— 汇总卡 —— */
+.gr-summary { display: flex; gap: 12px; flex-wrap: wrap; }
+.gr-summary-card {
+  flex: 1 1 160px; min-width: 140px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 14px 10px; border-radius: var(--radius-lg);
+  background: var(--bg-1); border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.gr-summary-num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gr-summary-label { font-size: 12px; color: var(--fg-dim); }
+
+/* —— 历史列表 —— */
+.gr-empty {
+  padding: 28px 16px; text-align: center; color: var(--fg-dim); font-size: 14px;
+  border: 1px dashed var(--line); border-radius: var(--radius-lg);
+}
+.gr-list { display: flex; flex-direction: column; gap: 10px; }
+
+.gr-run {
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--bg-1); box-shadow: var(--shadow-sm);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+}
+.gr-run-active { border-color: var(--accent); }
+.gr-run-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gr-run-title { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.gr-run-title b { font-size: 14px; }
+.gr-run-dur { font-size: 12px; color: var(--fg-dim); }
+.gr-run-count { font-size: 12px; color: var(--fg-dim); margin-left: 6px; }
+.gr-run-badge {
+  font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+  color: var(--green); background: rgba(63, 185, 80, .14);
+  border: 1px solid var(--green);
+}
+.gr-run-del { padding: 4px 8px; }
+.gr-run-empty { font-size: 12px; color: var(--fg-dim); padding: 2px 4px; }
+
+/* —— 一条采集物 —— */
+.gr-run-items {
+  display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.gr-run-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: var(--radius-md);
+  background: var(--bg-2); border: 1px solid var(--line-soft);
+}
+.gr-run-item-icon { width: 34px; height: 34px; object-fit: contain; flex: none; }
+.gr-run-item-dot {
+  width: 26px; height: 26px; border-radius: 50%; flex: none;
+  background: var(--accent-soft); border: 1px solid var(--accent);
+}
+.gr-run-item-main { display: flex; flex-direction: column; min-width: 0; }
+.gr-run-item-name {
+  font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gr-run-item-name em { font-style: normal; font-size: 10px; color: var(--fg-dim); }
+.gr-run-item-sub { font-size: 11px; color: var(--fg-dim); }
+
+/* 手机竖屏:工具栏竖排,汇总卡两列 */
+@media (max-width: 640px) {
+  .gather-runs-page { padding: 14px 14px 56px; }
+  .gr-toolbar-right { width: 100%; }
+  .gr-toolbar-right .btn { flex: 1; }
+  .gr-summary-card { flex: 1 1 45%; }
+  .gr-run-items { grid-template-columns: 1fr; }
+}

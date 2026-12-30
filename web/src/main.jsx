@@ -19,6 +19,7 @@ const PetBook = lazy(() => import('./pages/handbook/PetBook'))
 const CustomShowcase = lazy(() => import('./pages/showcase/CustomShowcase'))
 const HomeQuery = lazy(() => import('./pages/home/HomeQuery'))
 const Leaderboard = lazy(() => import('./pages/leaderboard/Leaderboard'))
+const GatherRuns = lazy(() => import('./pages/gather-runs/GatherRuns'))
 const Admin = lazy(() => import('./pages/admin/Admin'))
 // 订阅引导页:朋友点开短链后落到的那一页。**不进首屏 bundle** —— 它只在有人点链接
 // 时才被需要,而首屏多一个分包会拖慢真正每天都在用的宠物列表。
@@ -43,6 +44,7 @@ import './styles/debug.css'
 // 节奏差异要对着看才调得出来,分开写会各自发明一套缓动。
 import './styles/motion.css'
 import './styles/flowers.css'
+import './styles/gather-runs.css'
 import './styles/trial.css'
 import './styles/handbook.css'
 import './styles/petbook.css'
@@ -88,6 +90,7 @@ createRoot(document.getElementById('root')).render(
             <Route path="breeding" element={<Breeding />} />
             <Route path="merchant" element={<Merchant />} />
             <Route path="map" element={<MapPage />} />
+            <Route path="gather-runs" element={<GatherRuns />} />
             <Route path="flowers" element={<Flowers />} />
             <Route path="trial" element={<Trial />} />
       <Route path="handbook" element={<HandbookGlasses />} />

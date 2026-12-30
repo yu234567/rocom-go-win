@@ -173,6 +173,54 @@ export async function clearWildPets() {
 // 从未收到过任何实体时返回 null。
 export const getGathers = () => getJSON('/api/gathers?' + buildQuery(), null)
 
+// —— 跑图记录(一次「开始记录 → 结束记录」的采集物收集清单)—— 
+// 与 getGathers(此刻视野里的实时采集物)/gather_picked(这个世界此点是否已采)都不同:
+// 这里记的是玩家自己的一次跑图,后端存库可翻历史。
+// getGatherRuns 返回 {runs:[{id,label,startedAt,endedAt,sceneRes,items:[...]}]}。
+export const getGatherRuns = () => getJSON('/api/gather-runs?' + buildQuery(), { runs: [] })
+
+// startGatherRun 开始记录 → 返回 {run:{id,...}}。
+export async function startGatherRun(body = {}) {
+  const r = await fetch('/api/gather-runs?' + buildQuery(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!r.ok) throw await httpError(r, '开始记录失败')
+  return r.json()
+}
+
+// endGatherRun 结束记录(写入结束时刻)→ 返回 {run:{...}}。
+export async function endGatherRun(id) {
+  const r = await fetch('/api/gather-runs/' + encodeURIComponent(id) + '/end?' + buildQuery(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  if (!r.ok) throw await httpError(r, '结束记录失败')
+  return r.json()
+}
+
+// addGatherRunItem 往一次记录里加一条采到的采集物(同刷新点累加)→ 返回 {ok, run}。
+export async function addGatherRunItem(id, item) {
+  const r = await fetch('/api/gather-runs/' + encodeURIComponent(id) + '/items?' + buildQuery(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(item),
+  })
+  if (!r.ok) throw await httpError(r, '添加失败')
+  return r.json()
+}
+
+// deleteGatherRun 删除一条跑图记录。
+export async function deleteGatherRun(id) {
+  const r = await fetch('/api/gather-runs/' + encodeURIComponent(id) + '?' + buildQuery(), {
+    method: 'DELETE',
+  })
+  if (!r.ok) throw await httpError(r, '删除失败')
+  return r.json()
+}
+
 // getPaint 返回某场景某层的涂地覆盖位图(玩家走过的地方,见 docs/data.md 3.8):
 //   {res, layer, w, h, cell, corridor, safe, cells}——cells 是 w*h 位的位图 base64(每字节 8 格、低位在前);
 // 无底图的场景 w=0。之后的新格子由 SSE paint 增量推来。
